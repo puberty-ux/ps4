@@ -23,7 +23,7 @@ ifeq ($(DEBUGLOG),1)
 endif
 
 # Asset and module directories.
-ASSETS 		:= $(wildcard assets/**/*)
+ASSETS 		:= $(shell find assets -type f | sort)
 LIBMODULES  := $(wildcard sce_module/*)
 
 # You likely won't need to touch anything below this point.
