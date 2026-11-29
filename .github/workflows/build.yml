@@ -240,7 +240,7 @@ jobs:
 
     - name: Build Nova Vault App Package
       run: |
-        make
+        make -k
         mv IV0000-NOVA00001_00-NOVAVAULT0000PS4.pkg nova-vault-build_${{ env.sha_name }}.pkg
 
     - name: Push package artifact

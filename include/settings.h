@@ -1,3 +1,6 @@
+#ifndef SETTINGS_H_GUARD
+#define SETTINGS_H_GUARD
+
 #define APOLLO_VERSION          "1.0.0"     //Nova Vault version (about menu)
 #define APOLLO_PLATFORM         "PS4"       //Apollo platform
 
@@ -54,3 +57,5 @@ void update_callback(int sel);
 int get_firmware_version(void);
 int save_xml_owner(const char *xmlfile);
 int get_xml_owners(const char *xmlfile, int cmd, char*** nam, char*** val);
+
+#endif

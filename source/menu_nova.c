@@ -18,7 +18,6 @@
 #include "libfont.h"
 #include "common.h"
 #include "util.h"
-#include "settings.h"
 #include "nova.h"
 
 void nv_set_menu(int id);
