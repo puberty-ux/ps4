@@ -1,6 +1,22 @@
 # Changelog
 
-All notable changes to the `apollo-ps4` project will be documented in this file. This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+All notable changes to **Nova Vault** are documented in this file. This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## Nova Vault [1.0.0]() — Phase 1: foundation
+
+Forked from Apollo Save Tool PS4 (bucanero/apollo-ps4@0b272bc, v2.5.0 + unreleased changes below).
+
+### Changed
+
+* Renamed to **Nova Vault**, title ID `NOVA00001`, content ID `IV0000-NOVA00001_00-NOVAVAULT0000PS4`
+* New icon, logo and save-data artwork
+* App data moved to `/data/novavault/` so it can be installed next to Apollo
+* In-app update checker now follows `puberty-ux/ps4` releases
+* GitHub Actions builds `nova-vault-build_<sha>.pkg` on every push and publishes a release for `v*` tags
+
+---
+
+The entries below are the upstream `apollo-ps4` changelog, kept for reference.
 
 ## [Unreleased]()
 

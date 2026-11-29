@@ -18,7 +18,8 @@ static char user_id_str[9] = "00000000";
 static char psid_str[] = "0000000000000000 0000000000000000";
 static char account_id_str[] = "0000000000000000";
 
-const char * menu_about_strings[] = { "Bucanero", "Developer",
+const char * menu_about_strings[] = { "puberty-ux", "Nova Vault",
+									"Bucanero", "Apollo Save Tool",
 									"", "",
 									"PS3", "credits",
 									"Berion", "GUI design",
@@ -84,7 +85,7 @@ static void _draw_AboutMenu(u8 alpha)
 	SetCurrentFont(font_adonais_regular);
 	SetFontColor(APP_FONT_MENU_COLOR | alpha, 0);
 	SetFontSize(APP_FONT_SIZE_JARS);
-	DrawStringMono(0, 220, "PlayStation 4 version");
+	DrawStringMono(0, 220, APP_TAGLINE " - PS4");
     
     for (cnt = 0; menu_about_strings[cnt] != NULL; cnt += 2)
     {

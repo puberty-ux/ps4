@@ -685,8 +685,8 @@ s32 main(s32 argc, const char* argv[])
 
 	if (apollo_config.dbglog)
 	{
-		dbglogger_init_mode(FILE_LOGGER, APOLLO_PATH "apollo.log", 0);
-		notify_popup(NOTIFICATION_ICON_DEFAULT, "%s\n%s", _("Debug Logging Enabled"), APOLLO_PATH "apollo.log");
+		dbglogger_init_mode(FILE_LOGGER, APOLLO_PATH "novavault.log", 0);
+		notify_popup(NOTIFICATION_ICON_DEFAULT, "%s\n%s", _("Debug Logging Enabled"), APOLLO_PATH "novavault.log");
 	}
 
 	// Unpack application data on first run
