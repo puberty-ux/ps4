@@ -16,6 +16,25 @@
 
 #define NV_PI 3.14159265f
 
+/*
+ * The toolchain's SDL headers are older than the SDL-PS4 2.0.18 library we
+ * link against, which has SDL_RenderGeometry: declare what's missing.
+ */
+#if !SDL_VERSION_ATLEAST(2, 0, 18)
+#if !SDL_VERSION_ATLEAST(2, 0, 10)
+typedef struct SDL_FPoint { float x; float y; } SDL_FPoint;
+#endif
+typedef struct SDL_Vertex
+{
+	SDL_FPoint position;
+	SDL_Color  color;
+	SDL_FPoint tex_coord;
+} SDL_Vertex;
+
+extern DECLSPEC int SDLCALL SDL_RenderGeometry(SDL_Renderer* renderer, SDL_Texture* texture,
+	const SDL_Vertex* vertices, int num_vertices, const int* indices, int num_indices);
+#endif
+
 /* ===================================================================== */
 /*  Animation                                                             */
 /* ===================================================================== */

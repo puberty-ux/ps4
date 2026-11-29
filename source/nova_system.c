@@ -11,7 +11,6 @@
 #include <fcntl.h>
 #include <unistd.h>
 #include <sys/ioctl.h>
-#include <sys/mount.h>
 #include <orbis/libkernel.h>
 #include <orbis/NetCtl.h>
 #include <SDL2/SDL.h>
@@ -208,17 +207,36 @@ void nv_fan_tick(void)
 	}
 }
 
+/* FreeBSD 9 "struct statfs" (the PS4 kernel's), read with syscall 396 */
+typedef struct
+{
+	uint32_t f_version;
+	uint32_t f_type;
+	uint64_t f_flags;
+	uint64_t f_bsize;
+	uint64_t f_iosize;
+	uint64_t f_blocks;
+	uint64_t f_bfree;
+	int64_t  f_bavail;
+	uint64_t f_files;
+	int64_t  f_ffree;
+	uint8_t  rest[512];
+} nv_statfs_t;
+
+int orbis_syscall(int num, ...);
+
 int nv_free_space_mb(const char* path, uint64_t* total_mb)
 {
-	struct statfs st;
+	nv_statfs_t st;
 
-	if (statfs(path, &st) < 0)
+	memset(&st, 0, sizeof(st));
+	if (orbis_syscall(396, path, &st) < 0 || !st.f_bsize || !st.f_blocks)
 		return -1;
 
 	if (total_mb)
-		*total_mb = ((uint64_t) st.f_blocks * st.f_bsize) / (1024 * 1024);
+		*total_mb = (st.f_blocks * st.f_bsize) / (1024 * 1024);
 
-	return (int)(((uint64_t) st.f_bavail * st.f_bsize) / (1024 * 1024));
+	return (int)(((uint64_t)(st.f_bavail > 0 ? st.f_bavail : 0) * st.f_bsize) / (1024 * 1024));
 }
 
 const char* nv_local_ip(void)

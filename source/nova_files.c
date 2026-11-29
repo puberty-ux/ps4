@@ -20,6 +20,7 @@
 #include <libjbc.h>
 
 #include "saves.h"
+#include "menu.h"
 #include "common.h"
 #include "sfo.h"
 #include "util.h"
