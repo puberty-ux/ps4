@@ -256,7 +256,11 @@ jobs:
       if: startsWith(github.ref, 'refs/tags/v')
       run: |
         cp nova-vault-build_${{ env.sha_name }}.pkg IV0000-NOVA00001_00-NOVAVAULT0000PS4.pkg
-        gh release create "${GITHUB_REF_NAME}" IV0000-NOVA00001_00-NOVAVAULT0000PS4.pkg \
-          --title "Nova Vault ${GITHUB_REF_NAME}" --generate-notes
+        if gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
+          gh release upload "${GITHUB_REF_NAME}" IV0000-NOVA00001_00-NOVAVAULT0000PS4.pkg --clobber
+        else
+          gh release create "${GITHUB_REF_NAME}" IV0000-NOVA00001_00-NOVAVAULT0000PS4.pkg \
+            --title "Nova Vault ${GITHUB_REF_NAME}" --generate-notes
+        fi
       env:
         GH_TOKEN: ${{ github.token }}
