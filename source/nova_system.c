@@ -223,14 +223,28 @@ typedef struct
 	uint8_t  rest[512];
 } nv_statfs_t;
 
-int orbis_syscall(int num, ...);
+/* raw statfs(2): FreeBSD syscall 396 */
+static int _sys_statfs(const char* path, void* buf)
+{
+	long result;
+	int err;
+
+	asm volatile(
+		"movq $396, %%rax\n"
+		"syscall\n"
+		: "=a"(result), "=@ccc"(err)
+		: "D"(path), "S"(buf)
+		: "rcx", "r11", "rdx", "memory");
+
+	return err ? -1 : (int) result;
+}
 
 int nv_free_space_mb(const char* path, uint64_t* total_mb)
 {
 	nv_statfs_t st;
 
 	memset(&st, 0, sizeof(st));
-	if (orbis_syscall(396, path, &st) < 0 || !st.f_bsize || !st.f_blocks)
+	if (_sys_statfs(path, &st) < 0 || !st.f_bsize || !st.f_blocks)
 		return -1;
 
 	if (total_mb)
