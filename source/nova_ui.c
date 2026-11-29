@@ -759,7 +759,9 @@ void nv_menubar(float a)
 		if (t > 0) snprintf(s_temp, sizeof(s_temp), "%d\xC2\xB0" "C", t);
 		else s_temp[0] = 0;
 		snprintf(s_ip, sizeof(s_ip), "%s", nv_local_ip());
-		if (sceRtcGetCurrentClockLocalTime(&tt) == 0 && tt.month >= 1 && tt.month <= 12)
+		memset(&tt, 0, sizeof(tt));
+		sceRtcGetCurrentClockLocalTime(&tt);
+		if (tt.month >= 1 && tt.month <= 12)
 			snprintf(s_time, sizeof(s_time), "%s %d:%02d", days[_weekday(tt.year, tt.month, tt.day)], tt.hour, tt.minute);
 	}
 

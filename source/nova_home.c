@@ -92,7 +92,9 @@ void nv_home_input(void)
 static const char* _greeting(void)
 {
 	TimeTable tt;
-	if (sceRtcGetCurrentClockLocalTime(&tt) != 0)
+	memset(&tt, 0, sizeof(tt));
+	sceRtcGetCurrentClockLocalTime(&tt);
+	if (tt.month < 1 || tt.month > 12)
 		return _("Welcome back.");
 	if (tt.hour < 5)  return _("Good night.");
 	if (tt.hour < 12) return _("Good morning.");
