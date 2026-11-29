@@ -52,6 +52,7 @@ void nv_fill_round(int x, int y, int w, int h, int r, uint32_t rgba);
 void nv_fill_round_vgrad(int x, int y, int w, int h, int r, uint32_t top, uint32_t bottom);
 void nv_stroke_round(int x, int y, int w, int h, int r, int t, uint32_t rgba);
 void nv_fill_circle(int cx, int cy, int r, uint32_t rgba);
+void nv_fill_triangle(float x1, float y1, float x2, float y2, float x3, float y3, uint32_t rgba);
 void nv_shadow(int x, int y, int w, int h, int r, float a);
 void nv_panel(int x, int y, int w, int h, float a);          /* glass panel with soft shadow */
 void nv_highlight(int key, int x, int y, int w, int h, float a); /* spring-animated selection pill */

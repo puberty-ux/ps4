@@ -101,6 +101,18 @@ uint32_t nv_alpha(uint32_t rgba, float a)
 /*  Primitives (SDL_RenderGeometry, GLES2 accelerated)                    */
 /* ===================================================================== */
 
+void nv_fill_triangle(float x1, float y1, float x2, float y2, float x3, float y3, uint32_t rgba)
+{
+	SDL_Color c = { (rgba >> 24) & 0xFF, (rgba >> 16) & 0xFF, (rgba >> 8) & 0xFF, rgba & 0xFF };
+	SDL_Vertex v[3];
+
+	memset(v, 0, sizeof(v));
+	v[0].position.x = x1; v[0].position.y = y1; v[0].color = c;
+	v[1].position.x = x2; v[1].position.y = y2; v[1].color = c;
+	v[2].position.x = x3; v[2].position.y = y3; v[2].color = c;
+	SDL_RenderGeometry(renderer, NULL, v, 3, NULL, 0);
+}
+
 #define CORNER_SEGS 8
 #define MAX_PTS     (4 * (CORNER_SEGS + 1))
 
@@ -366,12 +378,25 @@ void nv_text_fit(int x, int y, int maxw, const char* s, int sw, int sh, uint32_t
 
 	if (nv_text_width(buf, sw, sh) > maxw)
 	{
-		size_t len = strlen(buf);
-		while (len > 1 && nv_text_width(buf, sw, sh) > maxw)
+		/* binary search the longest prefix that fits with an ellipsis */
+		int lo = 0, hi = (int) strlen(buf), len = (int) strlen(buf);
+		char tmp[260];
+
+		while (lo < hi)
 		{
-			buf[--len] = 0;
-			if (len > 3) memcpy(buf + len - 3, "...", 3);
+			int mid = (lo + hi + 1) / 2;
+			while (mid > 0 && (buf[mid] & 0xC0) == 0x80) mid--;   /* UTF-8 boundary */
+			if (mid <= lo) { hi = lo; break; }
+			snprintf(tmp, sizeof(tmp), "%.*s\xE2\x80\xA6", mid, buf);
+			if (nv_text_width(tmp, sw, sh) <= maxw) lo = mid;
+			else hi = mid - 1;
 		}
+		while (lo > 0 && (buf[lo] & 0xC0) == 0x80) lo--;
+		while (lo > 0 && buf[lo - 1] == ' ') lo--;
+		(void) len;
+		snprintf(tmp, sizeof(tmp), "%.*s\xE2\x80\xA6", lo, buf);
+		nv_text(x, y, tmp, sw, sh, rgba);
+		return;
 	}
 	nv_text(x, y, buf, sw, sh, rgba);
 }

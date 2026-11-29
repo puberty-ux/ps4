@@ -590,8 +590,6 @@ float DrawString(float x, float y, const char *str)
         break;
     }
 
-	display_ttf_string((int)x +2, (int)y +2, str, 0x00000000 | (font_datas.color & 0x000000ff), 0, font_datas.sx, font_datas.sy+4, &skip_icon);
-
 	return display_ttf_string((int)x, (int)y, str, font_datas.color, font_datas.bkcolor, font_datas.sx, font_datas.sy+4, &draw_icon);
 }
 

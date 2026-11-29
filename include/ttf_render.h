@@ -3,6 +3,10 @@
 
 
 int TTFLoadFont(int set, const char * path, void * from_memory, int size_from_memory);
+// Nova: the UI font (0 = medium, 1 = semibold); system fonts stay as fallback
+int TTFLoadUIFont(int weight, const char* path);
+// -1 = by size (default), 0 = medium, 1 = semibold
+void ttf_set_weight(int weight);
 void TTFUnloadFont();
 
 void TTF_to_Bitmap(u8 chr, u8 * bitmap, short *w, short *h, short *y_correction);

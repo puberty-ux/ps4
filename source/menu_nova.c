@@ -1254,19 +1254,11 @@ static void _mu_button(int cx, int cy, int r, int kind, int big, float a)
 	else
 		nv_fill_circle(cx, cy, r, nv_alpha(0xFFFFFF1C, a));
 
-	SDL_Vertex v[3];
-	memset(v, 0, sizeof(v));
-	SDL_Color c = { (fg >> 24) & 0xFF, (fg >> 16) & 0xFF, (fg >> 8) & 0xFF, fg & 0xFF };
-	for (int i = 0; i < 3; i++) v[i].color = c;
-
 	int s = r / 2;
 	switch (kind)
 	{
 	case 0: /* play */
-		v[0].position.x = cx - s * 0.7f; v[0].position.y = cy - s;
-		v[1].position.x = cx - s * 0.7f; v[1].position.y = cy + s;
-		v[2].position.x = cx + s;        v[2].position.y = cy;
-		SDL_RenderGeometry(renderer, NULL, v, 3, NULL, 0);
+		nv_fill_triangle(cx - s * 0.7f, cy - s, cx - s * 0.7f, cy + s, cx + s, cy, fg);
 		break;
 	case 1: /* pause */
 		nv_fill_round(cx - s * 0.75f, cy - s, s * 0.5f, s * 2, 4, fg);
@@ -1279,10 +1271,7 @@ static void _mu_button(int cx, int cy, int r, int kind, int big, float a)
 		for (int k = 0; k < 2; k++)
 		{
 			float ox = cx + d * (k ? s * 0.1f : -s * 0.9f);
-			v[0].position.x = ox;              v[0].position.y = cy - s * 0.8f;
-			v[1].position.x = ox;              v[1].position.y = cy + s * 0.8f;
-			v[2].position.x = ox + d * s * 0.8f; v[2].position.y = cy;
-			SDL_RenderGeometry(renderer, NULL, v, 3, NULL, 0);
+			nv_fill_triangle(ox, cy - s * 0.8f, ox, cy + s * 0.8f, ox + d * s * 0.8f, cy, fg);
 		}
 		nv_fill_rect(cx + d * s * 0.9f - (d > 0 ? 0 : 5), cy - s * 0.8f, 5, s * 1.6f, fg);
 		break;

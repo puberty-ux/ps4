@@ -309,6 +309,10 @@ static int LoadTextures_Menu(void)
 		TTFLoadFont(1, "/system_ex/app/NPXS20113/bdjstack/lib/fonts/SCE-PS3-RD-R-LATIN.TTF", NULL, 0) != SUCCESS)
 		return 0;
 
+	if (TTFLoadUIFont(0, APOLLO_APP_PATH "fonts/Inter-Medium.ttf") != SUCCESS ||
+		TTFLoadUIFont(1, APOLLO_APP_PATH "fonts/Inter-SemiBold.ttf") != SUCCESS)
+		LOG("Inter font missing, using the system font");
+
 	free_mem = (u32*) init_ttf_table((u8*) free_mem);
 	set_ttf_window(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, WIN_SKIP_LF);
 	
