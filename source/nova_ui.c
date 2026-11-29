@@ -21,9 +21,6 @@
  * link against, which has SDL_RenderGeometry: declare what's missing.
  */
 #if !SDL_VERSION_ATLEAST(2, 0, 18)
-#if !SDL_VERSION_ATLEAST(2, 0, 10)
-typedef struct SDL_FPoint { float x; float y; } SDL_FPoint;
-#endif
 typedef struct SDL_Vertex
 {
 	SDL_FPoint position;
