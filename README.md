@@ -4,7 +4,7 @@
 
 Nova Vault is a fork of [Apollo Save Tool](https://github.com/bucanero/apollo-ps4) by Bucanero. It keeps Apollo's save engine and adds game-aware cheats, a full file explorer, network tools and system controls, with a new, cleaner interface.
 
-> Status: **Phase 1 (foundation)**. The app currently works like Apollo Save Tool under the Nova Vault name. New features arrive phase by phase (see Roadmap).
+> Status: **1.0.0, first full build.** It compiles and packages on GitHub; every feature below still needs testing on a real console (see "Needs testing").
 
 ## Download
 
@@ -13,15 +13,28 @@ Nova Vault is a fork of [Apollo Save Tool](https://github.com/bucanero/apollo-ps
 
 Install the `.pkg` with GoldHEN's Package Installer or any fake-PKG installer. Nova Vault installs next to Apollo; it does not replace it.
 
-## Roadmap
+## Features
 
-| Phase | What you get | Status |
-|---|---|---|
-| 1. Foundation | Nova Vault branding, title ID `NOVA00001`, automatic PKG builds and releases | ✅ Done |
-| 2. Games, cheats & saves | Detects installed games (title ID + installed version). Downloads GoldHEN cheats for the exact game version. Online saves matched by title ID: back up to USB → ask → resign | ⏳ Next |
-| 3. File Explorer + FTP | Copy / cut / paste / rename with progress, details panel, zip / 7z / rar, PKG info & install, FTP server, FTP & SMB client for PC/NAS | Planned |
-| 4. System & media | Live temperatures, fan threshold (auto safety mode + manual slider), GoldHEN plugin manager, media player for PC/NAS files, "Stream Out" Remote Play guide | Planned |
-| 5. New look | GPU renderer with smooth spring animations and blurred glass panels | Planned |
+| Section | What it does |
+|---|---|
+| **Dashboard** | New home screen: sidebar with spring-animated selection, live CPU temperature, PS4 IP, free space and FTP status |
+| **Games & Cheats** | Lists installed games with title ID and installed version (patch version wins). Downloads the GoldHEN cheat file for that exact version, turns it on/off, shows the cheat list. Never installs cheats made for another version |
+| **Saves** | Apollo's full save engine (resign, unlock, patches, copy, export). Community saves per game; "Install on this PS4" backs up your current save to USB, asks, then installs and resigns |
+| **File Explorer** | Copy, cut, paste (with progress), rename, delete, new folder, multi-select, zip, extract zip / 7z / rar, file details, PKG info and install |
+| **Network & FTP** | FTP server on port 2122 (off by default, auto-off after 15 idle minutes, asks before first start). FTP client to browse a PC/NAS and download files |
+| **Stream** | Step-by-step guides: PS4 screen to PC/phone (GoldHEN Remote Play + chiaki-ng), and PC/NAS media via DLNA |
+| **System & Fan** | CPU and SoC temperatures, fan threshold in three modes: factory, auto safety (boosts at 80 C), manual (45-79 C). Never above the factory 79 C |
+| **Look** | Dark glass panels, soft shadows, smooth spring animations, new wallpaper, icons and splash; all Apollo screens restyled |
+
+### Needs testing on a console
+
+These use PS4 system calls that can't be tested without hardware:
+
+- Fan threshold (`/dev/icc_fan`) and temperature readings
+- PKG install from the File Explorer (`sceAppInstUtil`, uses ShellCore credentials)
+- Installed game versions read from `app.db`
+- "Install on this PS4" for community saves (backup, then install and resign)
+- FTP server with FileZilla / Windows Explorer
 
 ### What is and isn't possible
 

@@ -12,7 +12,6 @@
 
 static void _draw_OptionsMenu(u8 alpha)
 {
-	int c = 0;
 
     SetFontSize(APP_FONT_SIZE_SELECTION);
     for (int ind = 0, y_off = 200; menu_options[ind].name; ind++, y_off += APP_LINE_OFFSET)

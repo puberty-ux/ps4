@@ -2,7 +2,20 @@
 
 All notable changes to **Nova Vault** are documented in this file. This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## Nova Vault [1.0.0]() — Phase 1: foundation
+## Nova Vault [1.0.0]()
+
+### Added
+
+* New dashboard with live temperature, IP, storage and FTP tiles
+* Games & Cheats: installed games with exact version, GoldHEN cheats for that version, on/off, cheat list, community saves per game
+* "Install on this PS4" for community saves: backup to USB, ask, install, resign
+* File Explorer: copy/cut/paste, rename, delete, new folder, zip, extract zip/7z/rar, details, PKG info and install
+* Network: FTP server (port 2122, auto-off) and FTP client for PC/NAS
+* Stream: Remote Play and DLNA guides
+* System: CPU/SoC temperature, fan threshold (factory / auto safety / manual, capped at 79 C)
+* New look: glass panels, spring animations, new wallpaper, icons and splash
+
+### Foundation
 
 Forked from Apollo Save Tool PS4 (bucanero/apollo-ps4@0b272bc, v2.5.0 + unreleased changes below).
 
