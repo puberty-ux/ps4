@@ -536,8 +536,8 @@ int nv_tx_wrap(int x, int y, int maxw, const char* s, int px, int bold, uint32_t
 
 void nv_ui_load(void)
 {
-	LoadMenuTexture(APOLLO_APP_PATH "images/nova/glyphs64.png", nv_glyphs64_index);
-	LoadMenuTexture(APOLLO_APP_PATH "images/nova/glyphs128.png", nv_glyphs128_index);
+	LoadMenuTexture(APOLLO_APP_PATH "images/nv_glyphs64.png", nv_glyphs64_index);
+	LoadMenuTexture(APOLLO_APP_PATH "images/nv_glyphs128.png", nv_glyphs128_index);
 }
 
 void nv_icon(int id, int x, int y, int size, uint32_t rgba)

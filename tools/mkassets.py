@@ -11,8 +11,6 @@ from playwright.sync_api import sync_playwright
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 IMG = os.path.join(ROOT, "assets", "images")
-NOVA = os.path.join(IMG, "nova")
-os.makedirs(NOVA, exist_ok=True)
 
 # name, svg path (24x24 viewBox), filled?
 ICONS = [
@@ -136,7 +134,7 @@ with sync_playwright() as p:
     page = b.new_page(device_scale_factor=1)
     for cell in (64, 128):
         w, h, html = sheet_html(cell)
-        shot(page, html, w, h, os.path.join(NOVA, "glyphs%d.png" % cell))
+        shot(page, html, w, h, os.path.join(IMG, "nv_glyphs%d.png" % cell))
     body = '<html><body style="margin:0;background:transparent">%s</body></html>'
     shot(page, body % logo_svg(512), 512, 512, os.path.join(IMG, "logo.png"))
     shot(page, body % logo_svg(512, rounded=False), 512, 512, os.path.join(ROOT, "sce_sys", "icon0.png"), transparent=False)
