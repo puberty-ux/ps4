@@ -242,6 +242,10 @@ static const char* get_button_prompts(char* prompt)
 			snprintf(prompt, 0xFF, "%s    \x10 %s    \x13 %s", _("Left/Right: change"), _("Select"), _("Back"));
 			break;
 
+		case MENU_NOVA_MUSIC:
+			snprintf(prompt, 0xFF, "\x10 %s    L1/R1 %s    %s    \x12 %s    \x13 %s", _("Play / Pause"), _("Prev / Next"), _("Left/Right: -10s / +10s"), _("Stop"), _("Back"));
+			break;
+
 		case MENU_MAIN_SCREEN:
 		default:
 			prompt[0] = 0;
@@ -413,7 +417,7 @@ static int LoadSounds(void* data)
 	// Play the song in a loop
 	while (!close_app)
 	{
-		if (!apollo_config.music)
+		if (!apollo_config.music || nv_music_active() || nv_video_active())
 		{
 			usleep(0x1000);
 			continue;
@@ -773,6 +777,11 @@ s32 main(s32 argc, const char* argv[])
 		nv_fan_tick();
 
 		orbisPadUpdate();
+
+		// R3 pauses / resumes the music from any screen
+		if (nv_music_active() && orbisPadGetButtonPressed(ORBIS_PAD_BUTTON_R3))
+			nv_music_toggle();
+
 		drawScene();
 
 		//Draw help

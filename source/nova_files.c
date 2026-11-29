@@ -566,12 +566,12 @@ static void _pkg_details(const char* path)
 
 enum
 {
-	ACT_OPEN, ACT_COPY, ACT_CUT, ACT_PASTE, ACT_RENAME, ACT_DELETE, ACT_NEWDIR,
+	ACT_OPEN, ACT_PLAY, ACT_COPY, ACT_CUT, ACT_PASTE, ACT_RENAME, ACT_DELETE, ACT_NEWDIR,
 	ACT_ZIP, ACT_EXTRACT, ACT_DETAILS, ACT_PKG, ACT_COUNT
 };
 
 static const char* act_names[ACT_COUNT] = {
-	"Open", "Copy", "Cut", "Paste here", "Rename", "Delete", "New folder",
+	"Open", "Play", "Copy", "Cut", "Paste here", "Rename", "Delete", "New folder",
 	"Compress to .zip", "Extract here", "Details", "PKG info / Install",
 };
 
@@ -581,6 +581,7 @@ int nv_files_actions(int focus, int* out)
 	int n = 0;
 
 	if (f && f->is_dir) out[n++] = ACT_OPEN;
+	if (f && !f->is_dir && (nv_is_audio_file(f->name) || nv_is_video_file(f->name))) out[n++] = ACT_PLAY;
 	if (f) { out[n++] = ACT_COPY; out[n++] = ACT_CUT; }
 	if (clip_count) out[n++] = ACT_PASTE;
 	if (f) out[n++] = ACT_RENAME;
@@ -612,6 +613,11 @@ void nv_files_run(int act, int focus)
 	{
 	case ACT_OPEN:
 		nv_files_enter(focus);
+		break;
+
+	case ACT_PLAY:
+		if (f)
+			nv_play_media(cwd, f->name);
 		break;
 
 	case ACT_COPY:
@@ -710,4 +716,30 @@ void nv_files_run(int act, int focus)
 void nv_files_action_menu(int i)
 {
 	(void) i;   // the popup lives in menu_nova.c
+}
+
+void nv_set_menu(int id);
+
+/* plays a video full screen, or starts a song and opens Now Playing */
+int nv_play_media(const char* folder, const char* name)
+{
+	char path[1024];
+
+	if (nv_is_video_file(name))
+	{
+		_join(path, sizeof(path), folder, name);
+		nv_play_video(path);
+		return 1;
+	}
+
+	if (nv_is_audio_file(name))
+	{
+		if (nv_music_play(folder, name) > 0)
+			nv_set_menu(MENU_NOVA_MUSIC);
+		else
+			show_message(_("No songs could be found in this folder."));
+		return 1;
+	}
+
+	return 0;
 }

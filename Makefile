@@ -4,8 +4,13 @@ VERSION     := 01.00
 TITLE_ID    := NOVA00001
 CONTENT_ID  := IV0000-NOVA00001_00-NOVAVAULT0000PS4
 
+# FFmpeg and libsmb2 for the media player (built by tools/build-*.sh).
+FFMPEG      ?= $(abspath $(OO_PS4_TOOLCHAIN)/../../ffmpeg-ps4)
+SMB2        ?= $(abspath $(OO_PS4_TOOLCHAIN)/../../libsmb2-ps4)
+FFLIBS      := -lavformat -lavcodec -lswscale -lswresample -lavutil -lsmb2 -lm
+
 # Libraries linked into the ELF.
-LIBS        := -lc -lkernel -lc++ -lSceAudioOut -lSceUserService -lScePigletv2VSH -lSceSysmodule -lSceFreeType -lSQLite \
+LIBS        := $(FFLIBS) -lc -lkernel -lc++ -lSceAudioOut -lSceUserService -lScePigletv2VSH -lSceSysmodule -lSceFreeType -lSQLite \
                -lScePad -lSceSystemService -lSceSaveData -lSceCommonDialog -lSceMsgDialog -lSceNet -lSceNetCtl -lcurl \
                -lmbedtls -lmbedx509 -lmbedcrypto -lmini18n \
                -lSceRegMgr -lSceImeDialog -lSDL2 -lapollo -ldbglogger -lz -lzip -ljbc -lmxml -lunrar -lun7zip -ls3m
@@ -31,12 +36,15 @@ INTDIR      := build/x64/Debug
 # Define objects to build
 CFILES      := $(wildcard $(PROJDIR)/*.c)
 CPPFILES    := $(wildcard $(PROJDIR)/*.cpp)
-OBJS        := $(patsubst $(PROJDIR)/%.c, $(INTDIR)/%.o, $(CFILES)) $(patsubst $(PROJDIR)/%.cpp, $(INTDIR)/%.o, $(CPPFILES))
+MOZIDIR     := $(PROJDIR)/mozi
+MOZIFILES   := $(wildcard $(MOZIDIR)/*.c)
+OBJS        := $(patsubst $(PROJDIR)/%.c, $(INTDIR)/%.o, $(CFILES)) $(patsubst $(PROJDIR)/%.cpp, $(INTDIR)/%.o, $(CPPFILES)) \
+               $(patsubst $(MOZIDIR)/%.c, $(INTDIR)/mozi_%.o, $(MOZIFILES))
 
 # Define final C/C++ flags
-CFLAGS      := --target=x86_64-pc-freebsd12-elf -fPIC -funwind-tables -c $(EXTRAFLAGS) -isysroot $(TOOLCHAIN) -isystem $(TOOLCHAIN)/include -Iinclude
+CFLAGS      := --target=x86_64-pc-freebsd12-elf -fPIC -funwind-tables -c $(EXTRAFLAGS) -isysroot $(TOOLCHAIN) -isystem $(TOOLCHAIN)/include -Iinclude -isystem $(FFMPEG)/include -isystem $(SMB2)/include
 CXXFLAGS    := $(CFLAGS) -isystem $(TOOLCHAIN)/include/c++/v1
-LDFLAGS     := -m elf_x86_64 -pie --script $(TOOLCHAIN)/link.x --eh-frame-hdr -L$(TOOLCHAIN)/lib $(LIBS) $(TOOLCHAIN)/lib/crt1.o
+LDFLAGS     := -m elf_x86_64 -pie --script $(TOOLCHAIN)/link.x --eh-frame-hdr --wrap=pthread_create --wrap=fcntl -L$(FFMPEG)/lib -L$(SMB2)/lib -L$(TOOLCHAIN)/lib $(LIBS) $(TOOLCHAIN)/lib/crt1.o
 
 # Create the intermediate directory incase it doesn't already exist.
 _unused     := $(shell mkdir -p $(INTDIR))
@@ -84,6 +92,9 @@ eboot.bin: $(INTDIR) $(OBJS)
 
 $(INTDIR)/%.o: $(PROJDIR)/%.c
 	$(CC) $(CFLAGS) -o $@ $<
+
+$(INTDIR)/mozi_%.o: $(MOZIDIR)/%.c
+	$(CC) $(CFLAGS) -Wno-unused-parameter -o $@ $<
 
 $(INTDIR)/%.o: $(PROJDIR)/%.cpp
 	$(CCX) $(CXXFLAGS) -o $@ $<

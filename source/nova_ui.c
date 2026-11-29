@@ -573,7 +573,11 @@ void nv_draw_dashboard(int sel)
 	_stat_tile(rx + (tw + 28) * 2,  ty, tw, _("Internal storage"), s_space, NV_VIOLET, a);
 	_stat_tile(rx + (tw + 28) * 3,  ty, tw, _("FTP server"), s_ftp, c_ftp, a);
 
+	// music keeps playing in the background: mini player
+	int music = nv_draw_mini_player(rx, ty + 180, rw, a);
+
 	// footer
-	nv_text(rx, SCREEN_HEIGHT - 118, "\x10 Open    \x13 Exit    Up/Down Move", NV_FONT_SMALL, nv_alpha(NV_MUTED, a));
+	nv_text(rx, SCREEN_HEIGHT - 118, music ? "\x10 Open    \x11 Now playing    OPTIONS Pause    \x13 Exit"
+		: "\x10 Open    \x13 Exit    Up/Down Move", NV_FONT_SMALL, nv_alpha(NV_MUTED, a));
 	nv_text_right(SCREEN_WIDTH - 60, SCREEN_HEIGHT - 118, "v" APOLLO_VERSION, NV_FONT_SMALL, nv_alpha(NV_FAINT, a));
 }

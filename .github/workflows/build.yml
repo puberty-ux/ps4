@@ -235,6 +235,22 @@ jobs:
         cp ${curl_path}/orbis/lib/libcurl.a "${OO_PS4_TOOLCHAIN}/lib"
         cp -R ${curl_path}/include/curl "${OO_PS4_TOOLCHAIN}/include/"
 
+    - name: Cache FFmpeg and libsmb2
+      id: cache-media
+      uses: actions/cache@v4
+      with:
+        path: |
+          ffmpeg-ps4
+          libsmb2-ps4
+        key: media-${{ hashFiles('tools/build-ffmpeg.sh', 'tools/build-libsmb2.sh') }}
+
+    - name: Build FFmpeg and libsmb2 for PS4
+      if: steps.cache-media.outputs.cache-hit != 'true'
+      run: |
+        sudo apt-get update && sudo apt-get install -y nasm
+        bash tools/build-ffmpeg.sh "${GITHUB_WORKSPACE}"
+        bash tools/build-libsmb2.sh "${GITHUB_WORKSPACE}"
+
     - name: Add save patches to Package
       run: make createzip
 

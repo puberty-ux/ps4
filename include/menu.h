@@ -34,6 +34,7 @@ enum menu_screen_ids
 	MENU_NOVA_NETWORK,		/* 19 - Nova: FTP server / client */
 	MENU_NOVA_STREAM,		/* 20 - Nova: streaming guides */
 	MENU_NOVA_SYSTEM,		/* 21 - Nova: temperatures & fan */
+	MENU_NOVA_MUSIC,		/* 22 - Nova: now playing */
 	TOTAL_MENU_IDS
 };
 

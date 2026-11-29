@@ -583,7 +583,8 @@ static void _fx_icon(int x, int y, const nv_file_t* f, float a)
 	else if (dot && !strcasecmp(dot, ".pkg")) { tag = "PKG"; bg = 0x1E2E52FF; fg = 0x9EC1FFFF; }
 	else if (dot && (!strcasecmp(dot, ".zip") || !strcasecmp(dot, ".7z") || !strcasecmp(dot, ".rar"))) { tag = "ZIP"; bg = 0x12291FFF; fg = 0x8BE0B4FF; }
 	else if (dot && (!strcasecmp(dot, ".png") || !strcasecmp(dot, ".jpg"))) { tag = "IMG"; bg = 0x3A2A0EFF; fg = 0xF5C46BFF; }
-	else if (dot && (!strcasecmp(dot, ".mp4") || !strcasecmp(dot, ".mkv") || !strcasecmp(dot, ".mp3"))) { tag = "MED"; bg = 0x4A1E33FF; fg = 0xFF9ACBFF; }
+	else if (nv_is_video_file(f->name)) { tag = "VID"; bg = 0x4A1E2CFF; fg = 0xFF8FA6FF; }
+	else if (nv_is_audio_file(f->name)) { tag = "MUS"; bg = 0x4A1E3DFF; fg = 0xFF9ACBFF; }
 
 	nv_fill_round(x, y, 78, 52, 12, nv_alpha(bg, a));
 	nv_text_center(x + 39, y + 8, tag, NV_FONT_TINY, nv_alpha(fg, a));
@@ -739,6 +740,8 @@ void nv_menu_files(void)
 				fx_sel = 0;
 				fx_scroll = 0;
 			}
+			else if (f && nv_play_media(nv_files_cwd(), f->name))
+				return;
 			else
 				_fx_open_popup();
 		}
@@ -1209,6 +1212,230 @@ void nv_menu_system(void)
 /*  Entering screens                                                       */
 /* ===================================================================== */
 
+/* ===================================================================== */
+/*  Now Playing                                                            */
+/* ===================================================================== */
+
+static int mu_sel = 0;
+static float mu_scroll = 0;
+
+static void _mu_time(double s, char* out, size_t size)
+{
+	int t = (int)(s + 0.5);
+	if (t < 0) t = 0;
+	if (t >= 3600) snprintf(out, size, "%d:%02d:%02d", t / 3600, (t / 60) % 60, t % 60);
+	else snprintf(out, size, "%d:%02d", t / 60, t % 60);
+}
+
+static void _mu_title(const char* file, char* out, size_t size)
+{
+	snprintf(out, size, "%s", file);
+	char* dot = strrchr(out, '.');
+	if (dot && dot != out) *dot = 0;
+}
+
+static void _mu_fmt(const char* file, char* out, size_t size)
+{
+	const char* dot = strrchr(file, '.');
+	int n = 0;
+	if (dot)
+		for (dot++; *dot && n < (int) size - 1; dot++)
+			out[n++] = (*dot >= 'a' && *dot <= 'z') ? *dot - 32 : *dot;
+	out[n] = 0;
+}
+
+/* round play / pause / skip buttons */
+static void _mu_button(int cx, int cy, int r, int kind, int big, float a)
+{
+	uint32_t fg = nv_alpha(big ? 0x0B0E1AFF : 0xFFFFFFFF, a);
+
+	if (big)
+		nv_fill_circle(cx, cy, r, nv_alpha(0xFFFFFFFF, a));
+	else
+		nv_fill_circle(cx, cy, r, nv_alpha(0xFFFFFF1C, a));
+
+	SDL_Vertex v[3];
+	memset(v, 0, sizeof(v));
+	SDL_Color c = { (fg >> 24) & 0xFF, (fg >> 16) & 0xFF, (fg >> 8) & 0xFF, fg & 0xFF };
+	for (int i = 0; i < 3; i++) v[i].color = c;
+
+	int s = r / 2;
+	switch (kind)
+	{
+	case 0: /* play */
+		v[0].position.x = cx - s * 0.7f; v[0].position.y = cy - s;
+		v[1].position.x = cx - s * 0.7f; v[1].position.y = cy + s;
+		v[2].position.x = cx + s;        v[2].position.y = cy;
+		SDL_RenderGeometry(renderer, NULL, v, 3, NULL, 0);
+		break;
+	case 1: /* pause */
+		nv_fill_round(cx - s * 0.75f, cy - s, s * 0.5f, s * 2, 4, fg);
+		nv_fill_round(cx + s * 0.25f, cy - s, s * 0.5f, s * 2, 4, fg);
+		break;
+	case 2: /* previous */
+	case 3: /* next */
+	{
+		int d = (kind == 2) ? -1 : 1;
+		for (int k = 0; k < 2; k++)
+		{
+			float ox = cx + d * (k ? s * 0.1f : -s * 0.9f);
+			v[0].position.x = ox;              v[0].position.y = cy - s * 0.8f;
+			v[1].position.x = ox;              v[1].position.y = cy + s * 0.8f;
+			v[2].position.x = ox + d * s * 0.8f; v[2].position.y = cy;
+			SDL_RenderGeometry(renderer, NULL, v, 3, NULL, 0);
+		}
+		nv_fill_rect(cx + d * s * 0.9f - (d > 0 ? 0 : 5), cy - s * 0.8f, 5, s * 1.6f, fg);
+		break;
+	}
+	}
+}
+
+/* small "Now playing" card for Home; returns 1 if drawn */
+int nv_draw_mini_player(int x, int y, int w, float a)
+{
+	char title[256], t1[24];
+
+	if (!nv_music_active())
+		return 0;
+
+	_mu_title(nv_music_track(nv_music_current()), title, sizeof(title));
+	nv_panel(x, y, w, 112, a);
+	nv_fill_round_vgrad(x + 22, y + 18, 76, 76, 18, nv_alpha(0xFF6FAEFF, a), nv_alpha(0xFF2D55FF, a));
+	nv_text_center(x + 60, y + 34, "\xE2\x99\xAB", NV_FONT_SMALL, nv_alpha(0xFFFFFFFF, a));
+	nv_text_fit(x + 122, y + 16, w - 330, title, NV_FONT_SMALL, nv_alpha(NV_TEXT, a));
+	_mu_time(nv_music_pos(), t1, sizeof(t1));
+	nv_text(x + 122, y + 64, nv_music_paused() ? _("Paused") : t1, NV_FONT_TINY, nv_alpha(NV_MUTED, a));
+	double len = nv_music_len();
+	nv_progress(x + 260, y + 78, w - 470, 8, len > 0 ? (float)(nv_music_pos() / len) : 0, nv_alpha(0xFF6FAEFF, a));
+	_mu_button(x + w - 70, y + 56, 34, nv_music_paused() ? 0 : 1, 1, a);
+	nv_text_right(x + w - 120, y + 18, "\x11 " "Open", NV_FONT_TINY, nv_alpha(NV_FAINT, a));
+	return 1;
+}
+
+static void _draw_music(void)
+{
+	float a = nv_screen_t();
+	int cur = nv_music_current(), count = nv_music_count();
+	char title[256], fmt[16], t1[24], t2[24], buf[300];
+
+	_wallpaper();
+	nv_header(_("Now Playing"), nv_music_folder(), 1.0f);
+
+	/* ---- player card ---- */
+	int px = 96, py = 200, pw = 760, ph = 760;
+	nv_panel(px, py, pw, ph, a);
+
+	int art = 400, ax = px + (pw - art) / 2, ay = py + 50;
+	nv_shadow(ax, ay, art, art, 48, 0.6f * a);
+	nv_fill_round_vgrad(ax, ay, art, art, 48, nv_alpha(0xFF6FAEFF, a), nv_alpha(0x8A1E5CFF, a));
+	nv_fill_circle(ax + art / 2, ay + art / 2, 120, nv_alpha(0xFFFFFF22, a));
+	nv_fill_circle(ax + art / 2, ay + art / 2, 34, nv_alpha(0xFFFFFFCC, a));
+
+	if (cur >= 0)
+	{
+		_mu_title(nv_music_track(cur), title, sizeof(title));
+		_mu_fmt(nv_music_track(cur), fmt, sizeof(fmt));
+	}
+	else
+	{
+		snprintf(title, sizeof(title), "%s", _("Nothing playing"));
+		fmt[0] = 0;
+	}
+
+	int ty = ay + art + 34;
+	nv_text_fit(px + 60, ty, pw - 120, title, NV_FONT_BODY, nv_alpha(NV_TEXT, a));
+	if (cur >= 0)
+		snprintf(buf, sizeof(buf), "%s %d / %d  \xC2\xB7  %s", _("Track"), cur + 1, count, fmt);
+	else
+		snprintf(buf, sizeof(buf), "%s", nv_music_error()[0] ? nv_music_error() : _("Pick a song on the right"));
+	nv_text(px + 60, ty + 58, buf, NV_FONT_TINY, nv_alpha(NV_MUTED, a));
+
+	double pos = nv_music_pos(), len = nv_music_len();
+	nv_progress(px + 60, ty + 112, pw - 120, 10, len > 0 ? (float)(pos / len) : 0, nv_alpha(0xFFFFFFFF, a));
+	_mu_time(pos, t1, sizeof(t1));
+	if (len > 0) { _mu_time(len - pos, t2 + 1, sizeof(t2) - 1); t2[0] = '-'; }
+	else snprintf(t2, sizeof(t2), "--:--");
+	nv_text(px + 60, ty + 132, t1, NV_FONT_TINY, nv_alpha(NV_FAINT, a));
+	nv_text_right(px + pw - 60, ty + 132, t2, NV_FONT_TINY, nv_alpha(NV_FAINT, a));
+
+	int cy = py + ph - 74, cx = px + pw / 2;
+	_mu_button(cx - 150, cy, 38, 2, 0, a);
+	_mu_button(cx, cy, 52, (cur >= 0 && !nv_music_paused()) ? 1 : 0, 1, a);
+	_mu_button(cx + 150, cy, 38, 3, 0, a);
+
+	/* ---- queue ---- */
+	int lx = px + pw + 32, lw = SCREEN_WIDTH - lx - 96, row = 74;
+	int visible = (ph - 140) / row;
+	nv_panel(lx, py, lw, ph, a);
+	nv_text(lx + 40, py + 26, _("Songs in this folder"), NV_FONT_TINY, nv_alpha(NV_FAINT, a));
+	nv_text_right(lx + lw - 40, py + 26, _("R3 pauses from any screen"), NV_FONT_TINY, nv_alpha(NV_FAINT, a));
+
+	_scroll(&mu_scroll, mu_sel, visible);
+	int first = (int) mu_scroll;
+	float frac = mu_scroll - first;
+
+	SDL_Rect clip = { lx, py + 76, lw, ph - 96 };
+	SDL_RenderSetClipRect(renderer, &clip);
+
+	if (count)
+		nv_highlight(5, lx + 16, py + 82 + (int)((mu_sel - mu_scroll) * row), lw - 32, row - 8, a);
+
+	for (int i = first; i < count && i <= first + visible; i++)
+	{
+		int y = py + 82 + (int)((i - first - frac) * row);
+		int on = (i == cur);
+
+		snprintf(buf, sizeof(buf), "%d", i + 1);
+		if (on)
+			nv_fill_circle(lx + 66, y + 33, 8, nv_alpha(0xFF6FAEFF, a));
+		else
+			nv_text_center(lx + 66, y + 12, buf, NV_FONT_TINY, nv_alpha(NV_FAINT, a));
+
+		_mu_title(nv_music_track(i), title, sizeof(title));
+		_mu_fmt(nv_music_track(i), fmt, sizeof(fmt));
+		nv_text_fit(lx + 120, y + 8, lw - 300, title, NV_FONT_SMALL, nv_alpha(on ? 0xFF9ACBFF : NV_TEXT, a));
+		nv_text_right(lx + lw - 44, y + 12, fmt, NV_FONT_TINY, nv_alpha(NV_MUTED, a));
+	}
+
+	SDL_RenderSetClipRect(renderer, NULL);
+}
+
+void nv_menu_music(void)
+{
+	int count = nv_music_count();
+
+	if (orbisPadGetButtonPressed(ORBIS_PAD_BUTTON_L1))
+		nv_music_prev();
+	else if (orbisPadGetButtonPressed(ORBIS_PAD_BUTTON_R1))
+		nv_music_next();
+	else if (pad_up())
+		_move(&mu_sel, count, -1);
+	else if (pad_down())
+		_move(&mu_sel, count, 1);
+	else if (pad_cross())
+	{
+		if (mu_sel == nv_music_current())
+			nv_music_toggle();
+		else
+			nv_music_select(mu_sel);
+	}
+	else if (orbisPadGetButtonPressed(ORBIS_PAD_BUTTON_OPTIONS))
+		nv_music_toggle();
+	else if (orbisPadGetButtonPressed(ORBIS_PAD_BUTTON_L2) || pad_left())
+		nv_music_seek(-10);
+	else if (orbisPadGetButtonPressed(ORBIS_PAD_BUTTON_R2) || pad_right())
+		nv_music_seek(10);
+	else if (pad_square())
+		nv_music_stop();
+	else if (pad_circle())
+	{
+		nv_set_menu(last_menu_id[MENU_NOVA_MUSIC] == MENU_NOVA_MUSIC ? MENU_MAIN_SCREEN : last_menu_id[MENU_NOVA_MUSIC]);
+		return;
+	}
+
+	_draw_music();
+}
+
 void nv_enter_menu(int id)
 {
 	nv_screen_enter();
@@ -1228,6 +1455,11 @@ void nv_enter_menu(int id)
 	case MENU_NOVA_FILES:
 		if (fx_opened)
 			nv_files_reload();
+		break;
+
+	case MENU_NOVA_MUSIC:
+		mu_sel = nv_music_current() >= 0 ? nv_music_current() : 0;
+		mu_scroll = mu_sel > 4 ? mu_sel - 4 : 0;
 		break;
 	}
 }

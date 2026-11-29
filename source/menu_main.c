@@ -462,6 +462,7 @@ static void SetMenu(int id)
 		case MENU_NOVA_NETWORK:
 		case MENU_NOVA_STREAM:
 		case MENU_NOVA_SYSTEM:
+		case MENU_NOVA_MUSIC:
 			nv_enter_menu(id);
 			break;
 	}
@@ -662,6 +663,15 @@ static void doMainMenu(void)
 		drawScene();
 		return;
 	}
+
+	else if (orbisPadGetButtonPressed(ORBIS_PAD_BUTTON_SQUARE) && nv_music_active())
+	{
+		SetMenu(MENU_NOVA_MUSIC);
+		return;
+	}
+
+	else if (orbisPadGetButtonPressed(ORBIS_PAD_BUTTON_OPTIONS) && nv_music_active())
+		nv_music_toggle();
 
 	else if(orbisPadGetButtonPressed(ORBIS_PAD_BUTTON_CIRCLE) && show_dialog(DIALOG_TYPE_YESNO, _("Exit to XMB?")))
 		close_app = 1;
@@ -1187,6 +1197,10 @@ void drawScene(void)
 
 		case MENU_NOVA_SYSTEM:
 			nv_menu_system();
+			break;
+
+		case MENU_NOVA_MUSIC:
+			nv_menu_music();
 			break;
 	}
 }

@@ -167,7 +167,33 @@ int  nv_free_space_mb(const char* path, uint64_t* total_mb);
 #define NV_FAN_MIN       45
 #define NV_FAN_MAX       79
 
+/* ---------- Media (nova_music.c, nova_video.c) ---------- */
+int  nv_is_audio_file(const char* name);
+int  nv_is_video_file(const char* name);
+int  nv_play_video(const char* path);
+int  nv_video_active(void);
+int  nv_play_media(const char* folder, const char* name);   /* 1 if it was a video or song */
+int  nv_music_play(const char* folder, const char* file);
+void nv_music_toggle(void);
+void nv_music_pause(void);
+void nv_music_stop(void);
+void nv_music_seek(double seconds);
+void nv_music_next(void);
+void nv_music_prev(void);
+void nv_music_select(int i);
+int  nv_music_active(void);
+int  nv_music_paused(void);
+int  nv_music_current(void);
+int  nv_music_count(void);
+const char* nv_music_track(int i);
+const char* nv_music_folder(void);
+const char* nv_music_error(void);
+double nv_music_pos(void);
+double nv_music_len(void);
+
 /* ---------- Screens (menu_nova.c) ---------- */
+void nv_menu_music(void);
+int  nv_draw_mini_player(int x, int y, int w, float a);
 void nv_menu_games(void);
 void nv_menu_game_detail(void);
 void nv_menu_files(void);
