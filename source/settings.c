@@ -12,6 +12,8 @@
 #include "menu.h"
 #include "saves.h"
 #include "common.h"
+#include "nova.h"
+#include <stdlib.h>
 
 #define _i18n(str) (str)
 #define ORBIS_USER_SERVICE_USER_ID_INVALID	-1
@@ -30,77 +32,130 @@ static void upd_appdata_callback(int sel);
 static void server_callback(int sel);
 static void ftp_url_callback(int sel);
 
+static const char * skip_opt[] = {"5 s", "10 s", "15 s", "30 s", NULL};
+static uint8_t nv_bg_music = 1, nv_skip = 1;
+
+static void nv_bg_callback(int sel);
+static void nv_skip_callback(int sel);
+static void nv_ftp_port_callback(int sel);
+static void nv_web_port_callback(int sel);
+static void nv_about_callback(int sel);
+
 menu_option_t menu_options[] = {
-	{ .name = _i18n("Background Music"), 
-		.options = NULL, 
-		.type = APP_OPTION_BOOL, 
-		.value = &apollo_config.music, 
-		.callback = music_callback 
-	},
-	{ .name = _i18n("Menu Animations"),
-		.options = NULL, 
-		.type = APP_OPTION_BOOL, 
-		.value = &apollo_config.doAni, 
-		.callback = ani_callback 
-	},
-	{ .name = _i18n("Sort Saves"),
-		.options = sort_opt,
-		.type = APP_OPTION_LIST,
-		.value = &apollo_config.doSort,
-		.callback = sort_callback
-	},
-	{ .name = _i18n("USB Saves Source"),
-		.options = usb_src,
-		.type = APP_OPTION_LIST,
-		.value = &apollo_config.usb_dev,
-		.callback = usb_callback
-	},
-	{ .name = _i18n("Version Update Check"),
-		.options = NULL, 
-		.type = APP_OPTION_BOOL, 
-		.value = &apollo_config.update, 
-		.callback = update_callback 
-	},
-	{ .name = _i18n("Set User FTP Server URL"),
-		.options = NULL,
-		.type = APP_OPTION_CALL,
-		.spacer = 1,
-		.value = NULL,
-		.callback = ftp_url_callback
-	},
-	{ .name = _i18n("Online Saves Server"),
-		.options = db_opt,
-		.type = APP_OPTION_LIST,
-		.value = &apollo_config.online_opt,
-		.callback = server_callback
-	},
-	{ .name = _i18n("Update Application Data"),
-		.options = NULL, 
-		.type = APP_OPTION_CALL, 
-		.value = NULL, 
-		.callback = upd_appdata_callback 
-	},
-	{ .name = _i18n("Change Online Database URL"),
-		.options = NULL,
-		.type = APP_OPTION_CALL,
-		.value = NULL,
-		.callback = db_url_callback 
-	},
-	{ .name = _i18n("Clear Local Cache"),
-		.options = NULL, 
-		.type = APP_OPTION_CALL,
-		.spacer = 1,
-		.value = NULL, 
-		.callback = clearcache_callback 
-	},
-	{ .name = _i18n("Enable Debug Log"),
-		.options = NULL,
-		.type = APP_OPTION_BOOL,
-		.value = &apollo_config.dbglog,
-		.callback = log_callback 
-	},
+	/* 1 General */
+	{ .name = _i18n("Animations"), .type = APP_OPTION_BOOL, .spacer = 1,
+		.value = &apollo_config.doAni, .callback = ani_callback,
+		.help = _i18n("Smooth slides and fades between screens") },
+	{ .name = _i18n("Menu music"), .type = APP_OPTION_BOOL,
+		.value = &apollo_config.music, .callback = music_callback,
+		.help = _i18n("Quiet chiptune behind the menus. Stops while your own music plays") },
+	{ .name = _i18n("Sort lists by"), .options = sort_opt, .type = APP_OPTION_LIST,
+		.value = &apollo_config.doSort, .callback = sort_callback,
+		.help = _i18n("Order of games and saves") },
+	{ .name = _i18n("Check for updates"), .type = APP_OPTION_BOOL,
+		.value = &apollo_config.update, .callback = update_callback,
+		.help = _i18n("Looks for a new Nova Vault on github.com/puberty-ux/ps4 at start") },
+	/* 2 Saves */
+	{ .name = _i18n("USB saves source"), .options = usb_src, .type = APP_OPTION_LIST, .spacer = 2,
+		.value = &apollo_config.usb_dev, .callback = usb_callback,
+		.help = _i18n("Which USB drive Saves > USB reads") },
+	/* 3 Media */
+	{ .name = _i18n("Keep music playing"), .type = APP_OPTION_BOOL, .spacer = 3,
+		.value = &nv_bg_music, .callback = nv_bg_callback,
+		.help = _i18n("Music goes on when you leave Now Playing. Mini player on Home") },
+	{ .name = _i18n("Skip length"), .options = skip_opt, .type = APP_OPTION_LIST,
+		.value = &nv_skip, .callback = nv_skip_callback,
+		.help = _i18n("Left and right on the D-pad in Now Playing") },
+	/* 4 Network & Share */
+	{ .name = _i18n("FTP port"), .type = APP_OPTION_CALL, .spacer = 4,
+		.value = NULL, .callback = nv_ftp_port_callback,
+		.help = _i18n("GoldHEN's own FTP uses 2121, so Nova uses 2122") },
+	{ .name = _i18n("Browser sharing port"), .type = APP_OPTION_CALL,
+		.value = NULL, .callback = nv_web_port_callback,
+		.help = _i18n("Phone & PC browser address port") },
+	/* 5 Online databases */
+	{ .name = _i18n("Online saves server"), .options = db_opt, .type = APP_OPTION_LIST, .spacer = 5,
+		.value = &apollo_config.online_opt, .callback = server_callback,
+		.help = _i18n("Apollo's community database, or your own FTP server") },
+	{ .name = _i18n("Change online database URL"), .type = APP_OPTION_CALL,
+		.value = NULL, .callback = db_url_callback,
+		.help = _i18n("Default: Apollo community saves") },
+	{ .name = _i18n("Your FTP server URL"), .type = APP_OPTION_CALL,
+		.value = NULL, .callback = ftp_url_callback,
+		.help = _i18n("Used when the online saves server is FTP") },
+	{ .name = _i18n("Update save patches"), .type = APP_OPTION_CALL,
+		.value = NULL, .callback = upd_appdata_callback,
+		.help = _i18n("Downloads the newest Apollo save patches") },
+	/* 6 Advanced */
+	{ .name = _i18n("Clear local cache"), .type = APP_OPTION_CALL, .spacer = 6,
+		.value = NULL, .callback = clearcache_callback,
+		.help = _i18n("Removes downloaded icons and temporary files") },
+	{ .name = _i18n("Debug log"), .type = APP_OPTION_BOOL,
+		.value = &apollo_config.dbglog, .callback = log_callback,
+		.help = _i18n("Writes a log file to help find problems") },
+	/* 7 About */
+	{ .name = _i18n("About Nova Vault"), .type = APP_OPTION_CALL, .spacer = 7,
+		.value = NULL, .callback = nv_about_callback,
+		.help = _i18n("Version, credits and licenses") },
 	{ .name = NULL }
 };
+
+static void nv_bg_callback(int sel)
+{
+	nv_bg_music = !sel;
+	nv_cfg.bg_music = nv_bg_music;
+	nv_config_save();
+}
+
+static void nv_skip_callback(int sel)
+{
+	static const int secs[] = { 5, 10, 15, 30 };
+	nv_cfg.skip_seconds = secs[sel & 3];
+	nv_config_save();
+}
+
+static void _port_dialog(const char* title, int* port)
+{
+	char buf[8];
+	snprintf(buf, sizeof(buf), "%d", *port);
+	if (osk_dialog_get_text(title, buf, sizeof(buf)))
+	{
+		int p = atoi(buf);
+		if (p >= 1024 && p <= 65535)
+		{
+			*port = p;
+			nv_config_save();
+		}
+		else
+			show_message(_("Pick a port between 1024 and 65535."));
+	}
+}
+
+static void nv_ftp_port_callback(int sel)
+{
+	(void) sel;
+	_port_dialog(_("FTP port"), &nv_cfg.ftp_port);
+}
+
+static void nv_web_port_callback(int sel)
+{
+	(void) sel;
+	_port_dialog(_("Browser sharing port"), &nv_cfg.web_port);
+}
+
+static void nv_about_callback(int sel)
+{
+	(void) sel;
+	save_app_settings(&apollo_config);
+	nv_set_menu(MENU_CREDITS);
+}
+
+/* mirrors nv_cfg into the option values (called once at start) */
+void nv_settings_sync(void)
+{
+	nv_bg_music = nv_cfg.bg_music ? 1 : 0;
+	nv_skip = nv_cfg.skip_seconds <= 5 ? 0 : nv_cfg.skip_seconds <= 10 ? 1 : nv_cfg.skip_seconds <= 15 ? 2 : 3;
+}
 
 
 void music_callback(int sel)

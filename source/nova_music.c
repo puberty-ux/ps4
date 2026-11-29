@@ -27,7 +27,8 @@
 #define GRAIN       256
 #define MAX_TRACKS  1024
 
-static char  dir_path[512];
+static char  dir_path[512];          /* shown as "playing from" */
+static int   shuffle = 0;
 static char* tracks[MAX_TRACKS];
 static int   track_count = 0;
 
@@ -72,6 +73,25 @@ int nv_is_video_file(const char* name)
 static int _cmp(const void* a, const void* b)
 {
 	return strcasecmp(*(char* const*) a, *(char* const*) b);
+}
+
+static const char* _base(const char* p)
+{
+	const char* b = strrchr(p, '/');
+	return b ? b + 1 : p;
+}
+
+static int _next_index(void)
+{
+	if (track_count <= 1)
+		return cur + 1;
+	if (shuffle)
+	{
+		int n;
+		do n = rand() % track_count; while (n == cur);
+		return n;
+	}
+	return cur + 1;
 }
 
 /* plays one file; returns 1 to go to the next track, 0 when stopped */
@@ -229,7 +249,7 @@ static void* _thread(void* arg)
 		}
 		int idx = cur;
 		if (idx >= 0 && idx < track_count)
-			snprintf(path, sizeof(path), "%s%s", dir_path, tracks[idx]);
+			snprintf(path, sizeof(path), "%s", tracks[idx]);
 		pthread_mutex_unlock(&lock);
 
 		if (idx < 0 || idx >= track_count)
@@ -252,8 +272,9 @@ static void* _thread(void* arg)
 		else if (skip_to < 0)
 		{
 			// end of track: go on to the next one, stop after the last
-			if (cur + 1 < track_count)
-				cur = cur + 1;
+			int n = _next_index();
+			if (n < track_count)
+				cur = n;
 			else
 				cur = -1;
 		}
@@ -264,11 +285,8 @@ static void* _thread(void* arg)
 	return NULL;
 }
 
-int nv_music_play(const char* folder, const char* file)
+static void _open_port(void)
 {
-	struct dirent* d;
-	DIR* dir;
-
 	if (audio_port <= 0)
 	{
 		sceAudioOutInit();
@@ -276,27 +294,10 @@ int nv_music_play(const char* folder, const char* file)
 			GRAIN, RATE, ORBIS_AUDIO_OUT_PARAM_FORMAT_S16_STEREO);
 		LOG("Music audio port: %d", audio_port);
 	}
+}
 
-	pthread_mutex_lock(&lock);
-	for (int i = 0; i < track_count; i++)
-		free(tracks[i]);
-	track_count = 0;
-	snprintf(dir_path, sizeof(dir_path), "%s%s", folder, folder[strlen(folder) - 1] == '/' ? "" : "/");
-
-	if ((dir = opendir(dir_path)) != NULL)
-	{
-		while ((d = readdir(dir)) != NULL && track_count < MAX_TRACKS)
-			if (d->d_name[0] != '.' && nv_is_audio_file(d->d_name))
-				tracks[track_count++] = strdup(d->d_name);
-		closedir(dir);
-	}
-	qsort(tracks, track_count, sizeof(char*), &_cmp);
-
-	int start = 0;
-	for (int i = 0; i < track_count; i++)
-		if (file && strcmp(tracks[i], file) == 0)
-			start = i;
-
+static void _start(int start)
+{
 	paused = 0;
 	stop_req = 0;
 	skip_to = track_count ? start : -1;
@@ -309,9 +310,67 @@ int nv_music_play(const char* folder, const char* file)
 		if (thread_up)
 			pthread_detach(thread);
 	}
+}
 
+static void _clear(void)
+{
+	for (int i = 0; i < track_count; i++)
+		free(tracks[i]);
+	track_count = 0;
+}
+
+int nv_music_play(const char* folder, const char* file)
+{
+	struct dirent* d;
+	DIR* dir;
+	char base[512], full[1024];
+
+	_open_port();
+	snprintf(base, sizeof(base), "%s%s", folder, folder[strlen(folder) - 1] == '/' ? "" : "/");
+
+	pthread_mutex_lock(&lock);
+	_clear();
+	snprintf(dir_path, sizeof(dir_path), "%s", base);
+
+	if ((dir = opendir(base)) != NULL)
+	{
+		while ((d = readdir(dir)) != NULL && track_count < MAX_TRACKS)
+			if (d->d_name[0] != '.' && nv_is_audio_file(d->d_name))
+			{
+				snprintf(full, sizeof(full), "%s%s", base, d->d_name);
+				tracks[track_count++] = strdup(full);
+			}
+		closedir(dir);
+	}
+	qsort(tracks, track_count, sizeof(char*), &_cmp);
+
+	int start = 0;
+	for (int i = 0; i < track_count; i++)
+		if (file && strcmp(_base(tracks[i]), file) == 0)
+			start = i;
+
+	_start(start);
 	return track_count;
 }
+
+int nv_music_play_list(const char* title, char* const* paths, int count, int start)
+{
+	_open_port();
+
+	pthread_mutex_lock(&lock);
+	_clear();
+	snprintf(dir_path, sizeof(dir_path), "%s", title);
+	for (int i = 0; i < count && track_count < MAX_TRACKS; i++)
+		if (paths[i] && nv_is_audio_file(paths[i]))
+			tracks[track_count++] = strdup(paths[i]);
+
+	if (start >= track_count) start = 0;
+	_start(start);
+	return track_count;
+}
+
+void nv_music_set_shuffle(int on) { shuffle = on; }
+int  nv_music_shuffle(void)       { return shuffle; }
 
 void nv_music_toggle(void)   { if (cur >= 0) paused = !paused; }
 void nv_music_pause(void)    { paused = 1; }
@@ -331,7 +390,7 @@ void nv_music_next(void)
 {
 	pthread_mutex_lock(&lock);
 	if (track_count)
-		skip_to = (cur + 1) % track_count;
+		skip_to = shuffle ? _next_index() % track_count : (cur + 1) % track_count;
 	paused = 0;
 	pthread_mutex_unlock(&lock);
 }
@@ -358,7 +417,8 @@ int  nv_music_active(void)        { return cur >= 0; }
 int  nv_music_paused(void)        { return paused; }
 int  nv_music_current(void)       { return cur; }
 int  nv_music_count(void)         { return track_count; }
-const char* nv_music_track(int i) { return (i >= 0 && i < track_count) ? tracks[i] : ""; }
+const char* nv_music_track(int i) { return (i >= 0 && i < track_count) ? _base(tracks[i]) : ""; }
+const char* nv_music_path(int i)  { return (i >= 0 && i < track_count) ? tracks[i] : ""; }
 const char* nv_music_folder(void) { return dir_path; }
 const char* nv_music_error(void)  { return err_text; }
 double nv_music_pos(void)         { return pos_s < 0 ? 0 : pos_s; }

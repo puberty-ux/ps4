@@ -282,13 +282,9 @@ static void SetMenu(int id)
 
 		case MENU_SAVE_DETAILS:
 		case MENU_PATCH_VIEW: //Cheat View Menu
-			if (apollo_config.doAni)
-				Draw_CheatsMenu_View_Ani_Exit();
 			break;
 
 		case MENU_CODE_OPTIONS: //Cheat Option Menu
-			if (apollo_config.doAni)
-				Draw_CheatsMenu_Options_Ani_Exit();
 			break;
 
 		case MENU_HEX_EDITOR: //Hex Editor Menu
@@ -298,35 +294,29 @@ static void SetMenu(int id)
 			break;
 	}
 	
+	nv_screen_enter();
+
 	switch (id) //going to menu
 	{
 		case MENU_MAIN_SCREEN: //Main Menu
-			if (apollo_config.doAni || menu_id == MENU_MAIN_SCREEN) //if load animation
-				Draw_MainMenu_Ani();
 			break;
 
 		case MENU_TROPHIES: //Trophies Menu
 			if (!trophies.list && !ReloadUserSaves(&trophies))
 				return;
 
-			if (apollo_config.doAni)
-				Draw_UserCheatsMenu_Ani(&trophies);
 			break;
 
 		case MENU_USB_SAVES: //USB saves Menu
 			if (!usb_saves.list && !ReloadUserSaves(&usb_saves))
 				return;
 			
-			if (apollo_config.doAni)
-				Draw_UserCheatsMenu_Ani(&usb_saves);
 			break;
 
 		case MENU_HDD_SAVES: //HDD saves Menu
 			if (!hdd_saves.list && !ReloadUserSaves(&hdd_saves))
 				return;
 			
-			if (apollo_config.doAni)
-				Draw_UserCheatsMenu_Ani(&hdd_saves);
 			break;
 
 		case MENU_ONLINE_DB: //Cheats Online Menu
@@ -339,55 +329,41 @@ static void SetMenu(int id)
 			if (!online_saves.list && !ReloadUserSaves(&online_saves))
 				return;
 
-			if (apollo_config.doAni)
-				Draw_UserCheatsMenu_Ani(&online_saves);
 			break;
 
 		case MENU_PS1VMC_SAVES: //VMC Menu
 			if (!vmc1_saves.list && !ReloadUserSaves(&vmc1_saves))
 				return;
 
-			if (apollo_config.doAni)
-				Draw_UserCheatsMenu_Ani(&vmc1_saves);
 			break;
 
 		case MENU_PS2VMC_SAVES: //Trophies Menu
 			if (!vmc2_saves.list && !ReloadUserSaves(&vmc2_saves))
 				return;
 
-			if (apollo_config.doAni)
-				Draw_UserCheatsMenu_Ani(&vmc2_saves);
 			break;
 
 		case MENU_DCVMC_SAVES: //DC VMU Menu
 			if (!vmu_saves.list && !ReloadUserSaves(&vmu_saves))
 				return;
 
-			if (apollo_config.doAni)
-				Draw_UserCheatsMenu_Ani(&vmu_saves);
 			break;
 
 		case MENU_CREDITS: //About Menu
-			if (apollo_config.doAni)
-				Draw_AboutMenu_Ani();
 			break;
 
 		case MENU_SETTINGS: //Options Menu
-			if (apollo_config.doAni)
-				Draw_OptionsMenu_Ani();
 			break;
 
 		case MENU_USER_BACKUP: //User Backup Menu
 			if (!user_backup.list && !ReloadUserSaves(&user_backup))
 				return;
 
-			if (apollo_config.doAni)
-				Draw_UserCheatsMenu_Ani(&user_backup);
 			break;
 
 		case MENU_PATCHES: //Cheat Selection Menu
 			//if entering from game list, don't keep index, otherwise keep
-			if (menu_id == MENU_USB_SAVES || menu_id == MENU_HDD_SAVES || menu_id == MENU_ONLINE_DB || menu_id == MENU_USER_BACKUP || menu_id == MENU_NOVA_GAME ||
+			if (menu_id == MENU_USB_SAVES || menu_id == MENU_HDD_SAVES || menu_id == MENU_ONLINE_DB || menu_id == MENU_USER_BACKUP || menu_id == MENU_NOVA_GAMES ||
 				menu_id == MENU_TROPHIES || menu_id == MENU_PS1VMC_SAVES || menu_id == MENU_PS2VMC_SAVES || menu_id == MENU_DCVMC_SAVES)
 				menu_old_sel[MENU_PATCHES] = 0;
 
@@ -425,26 +401,18 @@ static void SetMenu(int id)
 			if (file_exists(iconfile) == SUCCESS)
 				LoadMenuTexture(iconfile, icon_png_file_index);
 
-			if (apollo_config.doAni && menu_id != MENU_PATCH_VIEW && menu_id != MENU_CODE_OPTIONS)
-				Draw_CheatsMenu_Selection_Ani();
 			break;
 
 		case MENU_PATCH_VIEW: //Cheat View Menu
 			menu_old_sel[MENU_PATCH_VIEW] = 0;
-			if (apollo_config.doAni)
-				Draw_CheatsMenu_View_Ani(_("Patch view"));
 			break;
 
 		case MENU_SAVE_DETAILS: //Save Detail View Menu
 			menu_old_sel[MENU_SAVE_DETAILS] = 0;
-			if (apollo_config.doAni)
-				Draw_CheatsMenu_View_Ani(selected_entry->name);
 			break;
 
 		case MENU_CODE_OPTIONS: //Cheat Option Menu
 			menu_old_sel[MENU_CODE_OPTIONS] = 0;
-			if (apollo_config.doAni)
-				Draw_CheatsMenu_Options_Ani();
 			break;
 
 		case MENU_HEX_EDITOR: //Hex Editor Menu
@@ -452,17 +420,14 @@ static void SetMenu(int id)
 			last_menu_id[MENU_HEX_EDITOR] = last_menu_id[MENU_PATCHES];
 			last_menu_id[menu_id] = id;
 
-			if (apollo_config.doAni)
-				Draw_HexEditor_Ani(&hex_data);
 			break;
 
 		case MENU_NOVA_GAMES:
-		case MENU_NOVA_GAME:
 		case MENU_NOVA_FILES:
-		case MENU_NOVA_NETWORK:
-		case MENU_NOVA_STREAM:
-		case MENU_NOVA_SYSTEM:
+		case MENU_NOVA_LIBRARY:
 		case MENU_NOVA_MUSIC:
+		case MENU_NOVA_SHARE:
+		case MENU_NOVA_SYSTEM:
 			nv_enter_menu(id);
 			break;
 	}
@@ -557,8 +522,31 @@ static void cycleOnlineFilter(save_list_t* save_list)
 	}
 }
 
+/* quietly loads the HDD save list (used by the Games screen) */
+int nv_ensure_hdd_saves(void)
+{
+	if (!hdd_saves.list)
+	{
+		if (hdd_saves.UpdatePath)
+			hdd_saves.UpdatePath(hdd_saves.path);
+		hdd_saves.list = hdd_saves.ReadList(hdd_saves.path);
+		sortUserSaves(&hdd_saves);
+	}
+	return hdd_saves.list ? list_count(hdd_saves.list) : 0;
+}
+
 static void doSaveMenu(save_list_t * save_list)
 {
+	if ((save_list->id == MENU_HDD_SAVES || save_list->id == MENU_USB_SAVES || save_list->id == MENU_USER_BACKUP) &&
+		(orbisPadGetButtonPressed(ORBIS_PAD_BUTTON_L2) || orbisPadGetButtonPressed(ORBIS_PAD_BUTTON_R2)))
+	{
+		static const int tabs[3] = { MENU_HDD_SAVES, MENU_USB_SAVES, MENU_USER_BACKUP };
+		int t = save_list->id == MENU_HDD_SAVES ? 0 : save_list->id == MENU_USB_SAVES ? 1 : 2;
+		t = (t + (orbisPadGetButtonPressed(ORBIS_PAD_BUTTON_R2) ? 1 : 2)) % 3;
+		SetMenu(tabs[t]);
+		return;
+	}
+
 	if (updatePadSelection(list_count(save_list->list)))
 		(void)0;
 
@@ -650,36 +638,12 @@ static void doSaveMenu(save_list_t * save_list)
 
 static void doMainMenu(void)
 {
-	// Check the pads.
-	if(orbisPadGetButtonHold(ORBIS_PAD_BUTTON_UP))
-		move_selection_back(nv_dashboard_count(), 1);
-
-	else if(orbisPadGetButtonHold(ORBIS_PAD_BUTTON_DOWN))
-		move_selection_fwd(nv_dashboard_count(), 1);
-
-	else if (orbisPadGetButtonPressed(ORBIS_PAD_BUTTON_CROSS))
-	{
-		SetMenu(nv_dashboard_target(menu_sel));
-		drawScene();
-		return;
-	}
-
-	else if (orbisPadGetButtonPressed(ORBIS_PAD_BUTTON_SQUARE) && nv_music_active())
-	{
-		SetMenu(MENU_NOVA_MUSIC);
-		return;
-	}
-
-	else if (orbisPadGetButtonPressed(ORBIS_PAD_BUTTON_OPTIONS) && nv_music_active())
-		nv_music_toggle();
-
-	else if(orbisPadGetButtonPressed(ORBIS_PAD_BUTTON_CIRCLE) && show_dialog(DIALOG_TYPE_YESNO, _("Exit to XMB?")))
-		close_app = 1;
-	
-	Draw_MainMenu();
+	nv_home_input();
 }
 
 /* lets the Nova screens (menu_nova.c) switch menus */
+int nv_settings_jump(int sel, int dir);
+
 void nv_set_menu(int id)
 {
 	SetMenu(id);
@@ -716,6 +680,12 @@ static void doOptionsMenu(void)
 
 	else if(orbisPadGetButtonHold(ORBIS_PAD_BUTTON_DOWN))
 		move_selection_fwd(menu_options_maxopt, 1);
+
+	else if (orbisPadGetButtonPressed(ORBIS_PAD_BUTTON_L1))
+		menu_sel = nv_settings_jump(menu_sel, -1);
+
+	else if (orbisPadGetButtonPressed(ORBIS_PAD_BUTTON_R1))
+		menu_sel = nv_settings_jump(menu_sel, 1);
 
 	else if (orbisPadGetButtonPressed(ORBIS_PAD_BUTTON_CIRCLE))
 	{
@@ -1179,20 +1149,16 @@ void drawScene(void)
 			nv_menu_games();
 			break;
 
-		case MENU_NOVA_GAME:
-			nv_menu_game_detail();
-			break;
-
 		case MENU_NOVA_FILES:
 			nv_menu_files();
 			break;
 
-		case MENU_NOVA_NETWORK:
-			nv_menu_network();
+		case MENU_NOVA_LIBRARY:
+			nv_menu_library();
 			break;
 
-		case MENU_NOVA_STREAM:
-			nv_menu_stream();
+		case MENU_NOVA_SHARE:
+			nv_menu_share();
 			break;
 
 		case MENU_NOVA_SYSTEM:

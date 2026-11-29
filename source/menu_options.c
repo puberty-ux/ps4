@@ -1,3 +1,9 @@
+/*
+ * Nova Vault - Settings (approved board K): categories on the left, the
+ * options of the selected category on the right. Every Apollo option plus
+ * the Nova ones. Input stays in menu_main.c (doOptionsMenu).
+ * Copyright (C) 2026 puberty-ux and contributors. GPL-3.0.
+ */
 #include <unistd.h>
 #include <string.h>
 #include <stdio.h>
@@ -5,82 +11,136 @@
 
 #include "saves.h"
 #include "menu.h"
+#include "settings.h"
 #include "nova.h"
-#include "menu_gui.h"
-#include "libfont.h"
 #include "orbisPad.h"
 
-static void _draw_OptionsMenu(u8 alpha)
+static const struct { const char* name; int icon; uint32_t c1, c2; } cats[] = {
+	{ "General",          NVI_SETTINGS, 0xC3CAD6FF, 0x6B7280FF },
+	{ "Saves & account",  NVI_SAVES,    0x43E3C8FF, 0x0E9F9AFF },
+	{ "Media",            NVI_VIDEO,    0xFF7A93FF, 0xE0245EFF },
+	{ "Network & Share",  NVI_SHARE,    0x5BE38FFF, 0x18A957FF },
+	{ "Online databases", NVI_ONLINE,   0x8C9BFFFF, 0x4253E6FF },
+	{ "Advanced",         NVI_SYSTEM,   0x9AA6BCFF, 0x4A5568FF },
+	{ "About",            NVI_INFO,     0xB48CFFFF, 0x6A3CFFFF },
+};
+#define CAT_COUNT ((int)(sizeof(cats) / sizeof(cats[0])))
+
+static int _cat_of(int idx)
 {
+	int c = 0;
+	for (int i = 0; i <= idx && menu_options[i].name; i++)
+		if (menu_options[i].spacer)
+			c = menu_options[i].spacer - 1;
+	return c;
+}
 
-    SetFontSize(APP_FONT_SIZE_SELECTION);
-    for (int ind = 0, y_off = 200; menu_options[ind].name; ind++, y_off += APP_LINE_OFFSET)
-    {
-        if (menu_options[ind].spacer)
-            y_off += APP_LINE_OFFSET;
+static int _cat_first(int cat)
+{
+	for (int i = 0; menu_options[i].name; i++)
+		if (menu_options[i].spacer == cat + 1)
+			return i;
+	return 0;
+}
 
-        SetFontColor(APP_FONT_COLOR | alpha, 0);
-        DrawString(MENU_ICON_OFF + MENU_TITLE_OFF + 50, y_off, menu_options[ind].name);
-
-		switch (menu_options[ind].type)
-		{
-			case APP_OPTION_BOOL:
-				nv_toggle(OPTION_ITEM_OFF - 50, y_off, (*menu_options[ind].value == 1), alpha / 255.0f);
-				break;
-
-			case APP_OPTION_CALL:
-				DrawTexture(&menu_textures[orbisPadGetConf()->crossButtonOK ? footer_ico_cross_png_index : footer_ico_circle_png_index], OPTION_ITEM_OFF - 29, y_off+2, 0, menu_textures[footer_ico_cross_png_index].width, menu_textures[footer_ico_cross_png_index].height, 0xFFFFFF00 | alpha);
-				break;
-
-			case APP_OPTION_LIST:
-				SetFontAlign(FONT_ALIGN_CENTER);
-				DrawFormatString(OPTION_ITEM_OFF - 18, y_off, "< %s >", menu_options[ind].options[*menu_options[ind].value]);
-				SetFontAlign(FONT_ALIGN_LEFT);
-				break;
-
-			case APP_OPTION_INC:
-				SetFontAlign(FONT_ALIGN_CENTER);
-				DrawFormatString(OPTION_ITEM_OFF - 18, y_off, "- %d +", *menu_options[ind].value);
-				SetFontAlign(FONT_ALIGN_LEFT);
-				break;
-
-			default:
-				break;
-		}
-        
-        if (menu_sel == ind)
-        {
-            nv_select_bar(4, MENU_ICON_OFF + MENU_TITLE_OFF + 10, y_off, SCREEN_WIDTH - (MENU_ICON_OFF + MENU_TITLE_OFF) - 150, APP_LINE_OFFSET, alpha);
-        }
-    }
+/* L1 / R1 jump between categories */
+int nv_settings_jump(int sel, int dir)
+{
+	int c = _cat_of(sel) + dir;
+	if (c < 0) c = CAT_COUNT - 1;
+	if (c >= CAT_COUNT) c = 0;
+	return _cat_first(c);
 }
 
 void Draw_OptionsMenu_Ani(void)
 {
-    int ani = 0;
-    for (ani = 0; ani < MENU_ANI_MAX; ani++)
-    {
-        SDL_RenderClear(renderer);
-        DrawHeader_Ani(cat_opt_png_index, _("Settings"), NULL, APP_FONT_TITLE_COLOR, 0xffffffff, ani, 12);
-        
-		u8 icon_a = (u8)(((ani * 2) > 0xFF) ? 0xFF : (ani * 2));
-        int _game_a = (int)(icon_a - (MENU_ANI_MAX / 2)) * 2;
-        if (_game_a > 0xFF)
-            _game_a = 0xFF;
-        u8 game_a = (u8)(_game_a < 0 ? 0 : _game_a);
-        
-        if (game_a > 0)
-        	_draw_OptionsMenu(game_a);
-        
-        SDL_RenderPresent(renderer);
-        
-        if (game_a == 0xFF)
-            return;
-    }
+	nv_screen_enter();
 }
 
 void Draw_OptionsMenu(void)
 {
-    DrawHeader(cat_opt_png_index, 0, _("Settings"), NULL, APP_FONT_TITLE_COLOR | 0xFF, 0xffffffff, 0);
-    _draw_OptionsMenu(0xFF);
+	float a = nv_screen_t();
+	int dy = nv_screen_dy();
+	char buf[160];
+	int cur = _cat_of(menu_sel);
+
+	nv_shell(SEC_SETTINGS);
+
+	/* categories */
+	int x = NV_MAIN_X, y = NV_TOP + dy, w = 450, h = NV_BOTTOM - NV_TOP;
+	nv_glass(x, y, w, h, NV_RADIUS, a);
+	nv_tx(x + 30, y + 27, _("Settings"), NV_PX_H2, 1, nv_alpha(NV_TEXT, a));
+	int ry = y + 120, rh = 75;
+	nv_fill_round(x + 15, ry + cur * rh, w - 30, rh - 6, 18, nv_alpha(NV_SEL, a));
+	for (int i = 0; i < CAT_COUNT; i++)
+	{
+		nv_tile(cats[i].icon, x + 30, ry + i * rh + 10, 48, cats[i].c1, cats[i].c2, a);
+		nv_tx(x + 96, ry + i * rh + 20, _(cats[i].name), NV_PX_SMALL + 1, i == cur, nv_alpha(i == cur ? 0xFFFFFFFF : NV_TEXT2, a));
+	}
+	nv_tx(x + 30, y + h - 54, "L1 / R1  " "\xC2\xB7" "  category", NV_PX_TINY - 1, 0, nv_alpha(NV_FAINT, a));
+
+	/* options of the category */
+	int px = x + w + 24, pw = NV_MAIN_R - px;
+	nv_glass(px, y, pw, h, NV_RADIUS, a);
+	nv_tx(px + 39, y + 27, _(cats[cur].name), NV_PX_H3 + 2, 1, nv_alpha(NV_TEXT, a));
+
+	int oy = y + 120, oh = 105, n = 0;
+	for (int i = _cat_first(cur); menu_options[i].name && _cat_of(i) == cur; i++, n++)
+	{
+		int yy = oy + n * oh;
+		int on = (i == menu_sel);
+
+		nv_fill_round(px + 24, yy, pw - 48, oh - 12, 21, nv_alpha(NV_ROW, a));
+		if (on)
+			nv_row_sel(14, px + 24, yy, pw - 48, oh - 12, 21, a);
+
+		nv_tx(px + 54, yy + 15, menu_options[i].name, NV_PX_BODY - 1, 1, nv_alpha(NV_TEXT, a));
+		if (menu_options[i].help)
+			nv_tx_fit(px + 54, yy + 53, pw - 560, _(menu_options[i].help), NV_PX_TINY - 1, 0, nv_alpha(NV_MUTED, a));
+
+		int rx = px + pw - 54;
+		switch (menu_options[i].type)
+		{
+		case APP_OPTION_BOOL:
+			nv_switch(rx - 69, yy + (oh - 12 - 42) / 2, *menu_options[i].value == 1, a);
+			break;
+
+		case APP_OPTION_LIST:
+			snprintf(buf, sizeof(buf), "%s", menu_options[i].options[*menu_options[i].value]);
+			nv_icon(NVI_CHEVRON, rx - 27, yy + 30, 27, nv_alpha(NV_MUTED, a));
+			nv_tx_r(rx - 36, yy + 29, buf, NV_PX_SMALL, 1, nv_alpha(on ? 0xFFFFFFFF : NV_TEXT2, a));
+			nv_icon(NVI_BACK, rx - 36 - nv_tx_w(buf, NV_PX_SMALL, 1) - 36, yy + 30, 27, nv_alpha(NV_MUTED, a));
+			break;
+
+		case APP_OPTION_INC:
+			snprintf(buf, sizeof(buf), "%d", *menu_options[i].value);
+			nv_tx_r(rx, yy + 29, buf, NV_PX_SMALL, 1, nv_alpha(NV_TEXT2, a));
+			break;
+
+		case APP_OPTION_CALL:
+			if (menu_options[i].callback && menu_options[i].type == APP_OPTION_CALL)
+			{
+				const char* v = NULL;
+				if (!strcmp(menu_options[i].name, _("FTP port"))) { snprintf(buf, sizeof(buf), "%d", nv_cfg.ftp_port); v = buf; }
+				else if (!strcmp(menu_options[i].name, _("Browser sharing port"))) { snprintf(buf, sizeof(buf), "%d", nv_cfg.web_port); v = buf; }
+				if (v) nv_tx_r(rx - 40, yy + 29, v, NV_PX_SMALL, 1, nv_alpha(NV_TEXT2, a));
+			}
+			nv_icon(NVI_CHEVRON, rx - 27, yy + 30, 27, nv_alpha(NV_MUTED, a));
+			break;
+
+		default:
+			break;
+		}
+	}
+
+	if (cur == CAT_COUNT - 1)
+	{
+		int ty = oy + n * oh + 30;
+		nv_tx(px + 54, ty, "Nova Vault " APOLLO_VERSION, NV_PX_BODY, 1, nv_alpha(NV_TEXT, a));
+		nv_tx_wrap(px + 54, ty + 42, pw - 108,
+			_("Save engine: Apollo Save Tool by Bucanero (GPL-3.0). Cheats: GoldHEN cheat repository. Video player: Orbis Mozi by goph-R (MIT) with FFmpeg. Font: Inter (OFL). Nova Vault is free software under GPL-3.0."),
+			NV_PX_TINY, 0, nv_alpha(NV_MUTED, a), 28, 5);
+	}
+
+	nv_hints(px + 39, NV_BOTTOM - 48, "\x10 Change    \xE2\x86\x90 \xE2\x86\x92 Pick a value    L1 / R1 Category    \x13 Back", 1.0f);
 }

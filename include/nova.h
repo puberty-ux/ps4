@@ -1,5 +1,5 @@
 /*
- * Nova Vault - UI kit and feature modules
+ * Nova Vault - v2 UI kit, screens and feature modules
  * Copyright (C) 2026 puberty-ux and contributors. GPL-3.0.
  */
 #ifndef NOVA_H
@@ -9,44 +9,75 @@
 #include <stddef.h>
 #include <time.h>
 #include "types.h"
+#include "nova_icons.h"
 
-/* ---------- Palette (RGBA, alpha in the low byte like the rest of Apollo) ---------- */
-#define NV_BG            0x0B0F1AFF
-#define NV_GLASS         0x141B2BD8   /* translucent panel */
-#define NV_GLASS_HI      0x1B2540F0   /* selected row / raised card */
-#define NV_GLASS_LO      0x0E1320C8
-#define NV_BORDER        0x2B365480
-#define NV_TEXT          0xEEF2FAFF
-#define NV_MUTED         0x9AA6BFFF
-#define NV_FAINT         0x6B7794FF
-#define NV_ACCENT        0x4D8DFFFF
-#define NV_ACCENT_DEEP   0x2E6BE6FF
-#define NV_ACCENT_SOFT   0x4D8DFF40
-#define NV_OK            0x3DD68CFF
-#define NV_OK_SOFT       0x3DD68C30
-#define NV_WARN          0xF5B544FF
-#define NV_WARN_SOFT     0xF5B54430
+/* ===================================================================== */
+/*  Design tokens (approved v2 boards, 1280x720 design x 1.5)             */
+/* ===================================================================== */
+
+#define NV_PI            3.14159265f
+
+/* colours, RGBA with alpha in the low byte */
+#define NV_WALL          0x0B0E1AFF
+#define NV_GLASS         0x1C20348C   /* rgba(28,32,52,0.55) */
+#define NV_GLASS_SOLID   0x161A2CF0
+#define NV_GLASS_LINE    0xFFFFFF1A   /* 10 % white border */
+#define NV_TEXT          0xF2F4F8FF
+#define NV_TEXT2         0xD5DAE6FF
+#define NV_MUTED         0xA9B1C6FF
+#define NV_FAINT         0x7C859CFF
+#define NV_BLUE          0x9EC1FFFF
+#define NV_SEL           0xFFFFFF29   /* selected row */
+#define NV_SEL_LINE      0xFFFFFF38
+#define NV_ROW           0xFFFFFF0D   /* resting row */
+#define NV_GREEN         0x34C759FF
+#define NV_OK            0x4ADE80FF
+#define NV_OK_TEXT       0x8BE0A8FF
+#define NV_WARN          0xFFB547FF
+#define NV_WARN_TEXT     0xFFD08AFF
 #define NV_DANGER        0xFF6B7AFF
-#define NV_DANGER_SOFT   0xFF6B7A30
-#define NV_VIOLET        0xB79BFFFF
+#define NV_DANGER_TEXT   0xFF9AA5FF
+#define NV_FINDER        0x2F6FEBFF   /* Finder selection */
+#define NV_INK           0x0B0E1AFF   /* text on white */
 
-/* text sizes (glyph w, h) at 1920x1080 */
-#define NV_FONT_HERO     78, 70
-#define NV_FONT_TITLE    62, 56
-#define NV_FONT_BODY     48, 44
-#define NV_FONT_SMALL    40, 36
-#define NV_FONT_TINY     34, 30
+/* type scale, pixel em sizes */
+#define NV_PX_HERO       60
+#define NV_PX_H1         48
+#define NV_PX_H2         40
+#define NV_PX_H3         32
+#define NV_PX_BODY       24
+#define NV_PX_SMALL      21
+#define NV_PX_TINY       19
+#define NV_PX_CAPS       17
 
-/* ---------- Animation ---------- */
-void  nv_frame_begin(void);                       /* call once per frame */
-float nv_dt(void);                                /* seconds since last frame */
+/* layout */
+#define NV_BAR_H         60
+#define NV_TOP           84
+#define NV_BOTTOM        1050
+#define NV_MARGIN        30
+#define NV_RAIL_W        96
+#define NV_MAIN_X        156          /* content left edge next to the rail */
+#define NV_MAIN_R        1890
+#define NV_RADIUS        33
+
+/* ===================================================================== */
+/*  Animation                                                             */
+/* ===================================================================== */
+
+void  nv_frame_begin(void);
+float nv_dt(void);
 float nv_spring(float current, float target, float stiffness);
-float nv_ease_out(float t);                       /* cubic ease-out, t in 0..1 */
-void  nv_screen_enter(void);                      /* start the enter animation of a screen */
-float nv_screen_t(void);                          /* 0..1 progress of the enter animation */
-uint32_t nv_alpha(uint32_t rgba, float a);        /* scale alpha by a (0..1) */
+float nv_ease_out(float t);
+void  nv_screen_enter(void);
+float nv_screen_t(void);                       /* 0..1 enter progress */
+int   nv_screen_dy(void);                      /* slide offset for the enter animation */
+uint32_t nv_alpha(uint32_t rgba, float a);
+uint32_t nv_mix(uint32_t a, uint32_t b, float t);
 
-/* ---------- Drawing ---------- */
+/* ===================================================================== */
+/*  Drawing                                                               */
+/* ===================================================================== */
+
 void nv_fill_rect(int x, int y, int w, int h, uint32_t rgba);
 void nv_fill_round(int x, int y, int w, int h, int r, uint32_t rgba);
 void nv_fill_round_vgrad(int x, int y, int w, int h, int r, uint32_t top, uint32_t bottom);
@@ -54,27 +85,106 @@ void nv_stroke_round(int x, int y, int w, int h, int r, int t, uint32_t rgba);
 void nv_fill_circle(int cx, int cy, int r, uint32_t rgba);
 void nv_fill_triangle(float x1, float y1, float x2, float y2, float x3, float y3, uint32_t rgba);
 void nv_shadow(int x, int y, int w, int h, int r, float a);
-void nv_panel(int x, int y, int w, int h, float a);          /* glass panel with soft shadow */
-void nv_highlight(int key, int x, int y, int w, int h, float a); /* spring-animated selection pill */
+void nv_glass(int x, int y, int w, int h, int r, float a);    /* glass panel */
+void nv_panel(int x, int y, int w, int h, float a);           /* glass panel, radius 33 */
 void nv_progress(int x, int y, int w, int h, float frac, uint32_t rgba);
-void nv_select_bar(int key, int x, int y, int w, int h, uint8_t alpha);
-void nv_toggle(int x, int y, int on, float a);                /* 76x40 switch */
+void nv_ring(int cx, int cy, int r, int thick, float frac, uint32_t rgba, float a);
+void nv_switch(int x, int y, int on, float a);                 /* 69 x 42 */
+void nv_row_sel(int key, int x, int y, int w, int h, int r, float a);  /* gliding selection */
+void nv_row_sel_snap(int key);
+void nv_wallpaper(void);
 
-int  nv_text(int x, int y, const char* s, int sw, int sh, uint32_t rgba);
-int  nv_text_right(int x, int y, const char* s, int sw, int sh, uint32_t rgba);
-int  nv_text_center(int cx, int y, const char* s, int sw, int sh, uint32_t rgba);
-int  nv_text_width(const char* s, int sw, int sh);
-void nv_text_fit(int x, int y, int maxw, const char* s, int sw, int sh, uint32_t rgba);
-int  nv_pill(int x, int y, const char* s, uint32_t fg, uint32_t bg, float a); /* returns width */
-void nv_header(const char* title, const char* subtitle, float a);
-void nv_icon_tile(int x, int y, int size, const char* label, uint32_t bg, float a);
+/* text: (x, y) is the top-left of the line, px the em size, bold 0/1 */
+int  nv_tx(int x, int y, const char* s, int px, int bold, uint32_t rgba);
+int  nv_tx_w(const char* s, int px, int bold);
+int  nv_tx_r(int right, int y, const char* s, int px, int bold, uint32_t rgba);
+int  nv_tx_c(int cx, int y, const char* s, int px, int bold, uint32_t rgba);
+void nv_tx_fit(int x, int y, int maxw, const char* s, int px, int bold, uint32_t rgba);
+int  nv_tx_wrap(int x, int y, int maxw, const char* s, int px, int bold, uint32_t rgba, int line_h, int max_lines);
 
-/* ---------- Main dashboard ---------- */
-void nv_draw_dashboard(int sel);
-int  nv_dashboard_count(void);
-int  nv_dashboard_target(int sel);                /* menu id of a sidebar item */
+/* icons from the glyph sheets */
+void nv_icon(int id, int x, int y, int size, uint32_t rgba);
+void nv_tile(int id, int x, int y, int size, uint32_t c1, uint32_t c2, float a);
+void nv_ui_load(void);                         /* loads the glyph sheets */
 
-/* ---------- Installed games ---------- */
+/* controls */
+int  nv_button_w(const char* label, int icon);
+int  nv_button(int x, int y, const char* label, int icon, int focused, float a);
+int  nv_button_danger(int x, int y, const char* label, int icon, int focused, float a);
+int  nv_tabs(int x, int y, const char* const* names, int n, int sel, int focused, float a);
+int  nv_badge(int x, int y, const char* s, uint32_t fg, uint32_t bg, float a);
+void nv_caps(int x, int y, const char* s, float a);
+void nv_hints(int x, int y, const char* s, float a);  /* "\x10 Open  \x13 Back" style */
+void nv_empty(int cx, int cy, int icon, const char* title, const char* text, float a);
+
+/* ===================================================================== */
+/*  App shell                                                             */
+/* ===================================================================== */
+
+enum nv_section_id
+{
+	SEC_HOME, SEC_GAMES, SEC_CHEATS, SEC_SAVES, SEC_FILES, SEC_LIBRARY,
+	SEC_SHARE, SEC_ONLINE, SEC_SYSTEM, SEC_TROPHIES, SEC_SETTINGS, SEC_COUNT
+};
+
+typedef struct
+{
+	const char* name;
+	const char* desc;
+	int icon;
+	uint32_t c1, c2;
+} nv_section_t;
+
+const nv_section_t* nv_section(int i);
+void nv_open_section(int i);
+void nv_menubar(float a);
+void nv_rail(int active, float a);
+void nv_shell(int active);                     /* wallpaper + menu bar + rail */
+int  nv_section_for_menu(int menu_id);
+
+/* context menu (macOS style) */
+typedef struct
+{
+	int open;
+	int sel;
+	int count;
+	char title[128];
+	int ids[24];
+	int icons[24];
+	int danger[24];
+	char labels[24][64];
+	float t;
+} nv_menu_t;
+
+void nv_menu_open(nv_menu_t* m, const char* title);
+void nv_menu_add(nv_menu_t* m, int id, int icon, const char* label, int danger);
+int  nv_menu_input(nv_menu_t* m);              /* id when picked, -1 nothing, -2 closed */
+void nv_menu_draw(nv_menu_t* m, int x, int y);
+
+/* a blocking list picker drawn in the v2 style; returns index or -1 */
+int  nv_pick(const char* title, const char* const* items, int n, int sel);
+
+/* ===================================================================== */
+/*  Screens                                                               */
+/* ===================================================================== */
+
+void nv_home_input(void);
+void nv_home_draw(void);
+void nv_menu_games(void);
+void nv_menu_files(void);
+void nv_menu_library(void);
+void nv_menu_music(void);
+void nv_menu_share(void);
+void nv_menu_system(void);
+void nv_enter_menu(int id);
+void nv_set_menu(int id);
+int  nv_draw_mini_player(int x, int y, int w, int h, float a);
+void nv_games_open(int tab);                   /* 0 cheats, 1 saves, 2 info */
+
+/* ===================================================================== */
+/*  Installed games                                                       */
+/* ===================================================================== */
+
 typedef struct
 {
 	char title_id[16];
@@ -86,7 +196,7 @@ typedef struct
 	char cheat_file[256];
 } nv_game_t;
 
-int  nv_games_scan(void);                         /* returns count */
+int  nv_games_scan(void);
 int  nv_games_count(void);
 nv_game_t* nv_game(int i);
 void nv_game_refresh_cheat_state(nv_game_t* g);
@@ -100,18 +210,35 @@ int  nv_game_icon_path(const nv_game_t* g, char* out, size_t size);
 
 typedef struct
 {
-	char file[96];         /* CUSA00411_01.27.json */
-	char format[8];        /* json / shn / mc4 */
+	char file[96];
+	char format[8];
 	char version[16];
 	char name[96];
 } nv_cheat_ref_t;
 
-int  nv_cheats_lookup(const char* title_id, nv_cheat_ref_t* out, int max);  /* every version online */
+int  nv_cheats_lookup(const char* title_id, nv_cheat_ref_t* out, int max);
 int  nv_cheats_install(const nv_cheat_ref_t* ref);
 int  nv_cheats_toggle(nv_game_t* g);
-char* nv_cheats_describe(const nv_game_t* g);     /* malloc'd text listing the cheat names */
+char* nv_cheats_describe(const nv_game_t* g);
 
-/* ---------- File explorer ---------- */
+/* per-cheat control inside a GoldHEN .json file (nova_cheatmods.c) */
+#define NV_MODS_MAX 128
+typedef struct
+{
+	int  count;
+	int  editable;                   /* json files only */
+	char name[NV_MODS_MAX][96];
+	char type[NV_MODS_MAX][16];
+	int  shown[NV_MODS_MAX];         /* 1 = appears in GoldHEN's cheat menu */
+} nv_mods_t;
+
+int  nv_mods_load(const nv_game_t* g, nv_mods_t* m);
+int  nv_mods_set_shown(const nv_game_t* g, nv_mods_t* m, int idx, int shown);
+
+/* ===================================================================== */
+/*  File explorer                                                         */
+/* ===================================================================== */
+
 typedef struct
 {
 	char name[256];
@@ -122,59 +249,50 @@ typedef struct
 	int  marked;
 } nv_file_t;
 
+enum nv_file_action
+{
+	ACT_OPEN, ACT_PLAY, ACT_COPY, ACT_CUT, ACT_PASTE, ACT_RENAME, ACT_DELETE, ACT_NEWDIR,
+	ACT_ZIP, ACT_EXTRACT, ACT_DETAILS, ACT_PKG, ACT_LIBRARY, ACT_SHARE, ACT_COUNT
+};
+
 void nv_files_open(const char* path);
 const char* nv_files_cwd(void);
 int  nv_files_count(void);
 nv_file_t* nv_files_get(int i);
 void nv_files_reload(void);
-int  nv_files_enter(int i);                       /* 1 if a folder was entered */
+int  nv_files_enter(int i);
 int  nv_files_up(void);
-void nv_files_action_menu(int i);
-int  nv_files_actions(int focus, int* out);        /* fills action ids, returns count */
+int  nv_files_actions(int focus, int* out);
 const char* nv_files_action_name(int act);
+int  nv_files_action_icon(int act);
 void nv_files_run(int act, int focus);
 void nv_files_mark(int i);
+int  nv_files_marked_count(void);
 void nv_files_paste(void);
 int  nv_files_clipboard_count(void);
 int  nv_files_clipboard_cut(void);
 const char* nv_files_root_name(int idx);
 const char* nv_files_root_path(int idx);
+int  nv_files_root_icon(int idx);
 int  nv_files_root_count(void);
+const char* nv_file_kind(const nv_file_t* f);
+int  nv_file_icon(const nv_file_t* f, uint32_t* c1, uint32_t* c2);
+void nv_human_size(uint64_t n, char* out, size_t size);
 int  nv_pkg_info(const char* path, char* title, char* title_id, char* content_id, char* version, char* category);
 int  nv_pkg_install(const char* path);
 
-/* ---------- Network ---------- */
-int  nv_ftp_start(int port);
-void nv_ftp_stop(void);
-int  nv_ftp_running(void);
-int  nv_ftp_port(void);
-int  nv_ftp_clients(void);
-const char* nv_ftp_last_event(void);
-void nv_ftp_tick(void);                           /* auto-off timer */
-int  nv_ftp_minutes_left(void);
-const char* nv_local_ip(void);
+/* ===================================================================== */
+/*  Media                                                                 */
+/* ===================================================================== */
 
-/* ---------- System ---------- */
-int  nv_cpu_temp(void);                           /* -1 when not available */
-int  nv_soc_temp(void);
-int  nv_fan_get_threshold(void);
-int  nv_fan_set_threshold(int celsius);
-int  nv_fan_mode(void);                           /* 0 = factory, 1 = auto safety, 2 = manual */
-void nv_fan_set_mode(int mode);
-void nv_fan_tick(void);                           /* auto safety controller */
-int  nv_free_space_mb(const char* path, uint64_t* total_mb);
-
-#define NV_FAN_DEFAULT   79
-#define NV_FAN_MIN       45
-#define NV_FAN_MAX       79
-
-/* ---------- Media (nova_music.c, nova_video.c) ---------- */
 int  nv_is_audio_file(const char* name);
 int  nv_is_video_file(const char* name);
 int  nv_play_video(const char* path);
 int  nv_video_active(void);
-int  nv_play_media(const char* folder, const char* name);   /* 1 if it was a video or song */
+int  nv_play_media(const char* folder, const char* name);
+
 int  nv_music_play(const char* folder, const char* file);
+int  nv_music_play_list(const char* title, char* const* paths, int count, int start);
 void nv_music_toggle(void);
 void nv_music_pause(void);
 void nv_music_stop(void);
@@ -182,25 +300,94 @@ void nv_music_seek(double seconds);
 void nv_music_next(void);
 void nv_music_prev(void);
 void nv_music_select(int i);
+void nv_music_set_shuffle(int on);
+int  nv_music_shuffle(void);
 int  nv_music_active(void);
 int  nv_music_paused(void);
 int  nv_music_current(void);
 int  nv_music_count(void);
-const char* nv_music_track(int i);
-const char* nv_music_folder(void);
+const char* nv_music_track(int i);             /* file name */
+const char* nv_music_path(int i);              /* full path */
+const char* nv_music_folder(void);             /* where it plays from */
 const char* nv_music_error(void);
 double nv_music_pos(void);
 double nv_music_len(void);
 
-/* ---------- Screens (menu_nova.c) ---------- */
-void nv_menu_music(void);
-int  nv_draw_mini_player(int x, int y, int w, float a);
-void nv_menu_games(void);
-void nv_menu_game_detail(void);
-void nv_menu_files(void);
-void nv_menu_network(void);
-void nv_menu_stream(void);
-void nv_menu_system(void);
-void nv_enter_menu(int id);
+/* Library: your own folders of songs and videos (nova_library.c) */
+#define NV_LIB_PATH      "/data/novavault/library/"
+#define NV_LIB_MAX_ITEMS 512
+
+enum { LIB_MUSIC, LIB_VIDEOS, LIB_KINDS };
+
+int  nv_lib_count(int kind);
+const char* nv_lib_name(int kind, int i);
+int  nv_lib_items(int kind, int i);
+int  nv_lib_reload(int kind);
+int  nv_lib_create(int kind, const char* name);
+int  nv_lib_rename(int kind, int i, const char* name);
+int  nv_lib_delete(int kind, int i);
+int  nv_lib_add(int kind, int i, const char* path);
+int  nv_lib_remove(int kind, int i, int item);
+int  nv_lib_load(int kind, int i, char*** paths);   /* returns count, free with nv_lib_free */
+void nv_lib_free(char** paths, int count);
+int  nv_lib_save_copies(int kind, int i);           /* copy files into the PS4 */
+int  nv_lib_kind_for(const char* file);              /* LIB_MUSIC / LIB_VIDEOS / -1 */
+int  nv_lib_add_dialog(const char* path);            /* asks which folder */
+
+/* ===================================================================== */
+/*  Network                                                               */
+/* ===================================================================== */
+
+int  nv_ftp_start(int port);
+void nv_ftp_stop(void);
+int  nv_ftp_running(void);
+int  nv_ftp_port(void);
+int  nv_ftp_clients(void);
+const char* nv_ftp_last_event(void);
+void nv_ftp_tick(void);
+int  nv_ftp_minutes_left(void);
+const char* nv_local_ip(void);
+
+/* phone & PC browser sharing (nova_web.c) */
+int  nv_web_start(int port);
+void nv_web_stop(void);
+int  nv_web_running(void);
+int  nv_web_port(void);
+int  nv_web_clients(void);
+const char* nv_web_last_event(void);
+void nv_web_tick(void);
+int  nv_web_minutes_left(void);
+
+/* Nova settings */
+typedef struct
+{
+	int ftp_port;
+	int web_port;
+	int bg_music;          /* keep music playing when leaving Now Playing */
+	int skip_seconds;
+	char last_game[16];
+} nv_config_t;
+
+extern nv_config_t nv_cfg;
+void nv_config_load(void);
+void nv_config_save(void);
+
+/* ===================================================================== */
+/*  System                                                                */
+/* ===================================================================== */
+
+int  nv_cpu_temp(void);
+int  nv_soc_temp(void);
+int  nv_fan_supported(void);
+int  nv_fan_get_threshold(void);
+int  nv_fan_set_threshold(int celsius);
+int  nv_fan_mode(void);
+void nv_fan_set_mode(int mode);
+void nv_fan_tick(void);
+int  nv_free_space_mb(const char* path, uint64_t* total_mb);
+
+#define NV_FAN_DEFAULT   79
+#define NV_FAN_MIN       45
+#define NV_FAN_MAX       79
 
 #endif

@@ -38,17 +38,20 @@ static char* clip[MAX_CLIP];
 static int clip_count = 0;
 static int clip_cut = 0;
 
-typedef struct { const char* name; const char* path; } root_t;
+typedef struct { const char* name; const char* path; int icon; } root_t;
 
+/* the first three are favourites, the rest are drives and system places */
 static const root_t roots[] = {
-	{ "USB 0",           "/mnt/usb0/" },
-	{ "USB 1",           "/mnt/usb1/" },
-	{ "Internal /data",  "/data/" },
-	{ "Fake USB",        "/data/fakeusb/" },
-	{ "GoldHEN",         "/data/GoldHEN/" },
-	{ "Nova Vault data", APOLLO_PATH },
-	{ "User /user",      "/user/" },
-	{ "Root /",          "/" },
+	{ "Downloads",       "/data/novavault/downloads/", NVI_DOWNLOAD },
+	{ "Music",           "/data/novavault/library/music/", NVI_MUSIC },
+	{ "Videos",          "/data/novavault/library/videos/", NVI_VIDEO },
+	{ "USB 0",           "/mnt/usb0/", NVI_DRIVE },
+	{ "USB 1",           "/mnt/usb1/", NVI_DRIVE },
+	{ "Internal /data",  "/data/", NVI_DRIVE },
+	{ "Fake USB",        "/data/fakeusb/", NVI_DRIVE },
+	{ "GoldHEN",         "/data/GoldHEN/", NVI_CHEATS },
+	{ "Games /user/app", "/user/app/", NVI_GAMES },
+	{ "Whole PS4 /",     "/", NVI_SYSTEM },
 };
 
 #define ROOT_COUNT ((int)(sizeof(roots) / sizeof(roots[0])))
@@ -56,6 +59,15 @@ static const root_t roots[] = {
 int nv_files_root_count(void)          { return ROOT_COUNT; }
 const char* nv_files_root_name(int i)  { return (i >= 0 && i < ROOT_COUNT) ? roots[i].name : ""; }
 const char* nv_files_root_path(int i)  { return (i >= 0 && i < ROOT_COUNT) ? roots[i].path : "/"; }
+int nv_files_root_icon(int i)          { return (i >= 0 && i < ROOT_COUNT) ? roots[i].icon : NVI_DRIVE; }
+
+int nv_files_marked_count(void)
+{
+	int n = 0;
+	for (int i = 0; i < files_count; i++)
+		n += files[i].marked;
+	return n;
+}
 
 const char* nv_files_cwd(void)         { return cwd; }
 int nv_files_count(void)               { return files_count; }
@@ -310,7 +322,7 @@ static const char* _basename(const char* p)
 	return b ? b + 1 : tmp;
 }
 
-static void _human(uint64_t n, char* out, size_t size)
+void nv_human_size(uint64_t n, char* out, size_t size)
 {
 	if (n >= (1ULL << 30)) snprintf(out, size, "%.2f GB", n / 1073741824.0);
 	else if (n >= (1ULL << 20)) snprintf(out, size, "%.1f MB", n / 1048576.0);
@@ -530,7 +542,7 @@ static void _details(const char* path, const nv_file_t* f)
 	int count = 0;
 	uint64_t size = f->is_dir ? _tree_size(path, &count) : f->size;
 
-	_human(size, sz, sizeof(sz));
+	nv_human_size(size, sz, sizeof(sz));
 	strftime(when, sizeof(when), "%Y-%m-%d %H:%M", localtime(&f->mtime));
 
 	if (f->is_dir)
@@ -564,16 +576,60 @@ static void _pkg_details(const char* path)
 	}
 }
 
-enum
-{
-	ACT_OPEN, ACT_PLAY, ACT_COPY, ACT_CUT, ACT_PASTE, ACT_RENAME, ACT_DELETE, ACT_NEWDIR,
-	ACT_ZIP, ACT_EXTRACT, ACT_DETAILS, ACT_PKG, ACT_COUNT
-};
-
 static const char* act_names[ACT_COUNT] = {
 	"Open", "Play", "Copy", "Cut", "Paste here", "Rename", "Delete", "New folder",
-	"Compress to .zip", "Extract here", "Details", "PKG info / Install",
+	"Compress to .zip", "Extract here", "Info", "Install PKG", "Add to Library folder", "Share link",
 };
+
+static const int act_icons[ACT_COUNT] = {
+	NVI_FILES, NVI_PLAY, NVI_COPY, NVI_CUT, NVI_PASTE, NVI_RENAME, NVI_TRASH, NVI_FOLDER_PLUS,
+	NVI_ZIP, NVI_ZIP, NVI_INFO, NVI_PKG, NVI_LIBRARY, NVI_LINK,
+};
+
+int nv_files_action_icon(int act)
+{
+	return (act >= 0 && act < ACT_COUNT) ? act_icons[act] : -1;
+}
+
+/* Finder-style kind names and icon colours */
+const char* nv_file_kind(const nv_file_t* f)
+{
+	const char* dot = strrchr(f->name, '.');
+	static char buf[32];
+
+	if (f->is_dir) return _("Folder");
+	if (nv_is_video_file(f->name)) { snprintf(buf, sizeof(buf), "%s %s", dot + 1, _("video")); goto upper; }
+	if (nv_is_audio_file(f->name)) { snprintf(buf, sizeof(buf), "%s %s", dot + 1, _("audio")); goto upper; }
+	if (!dot) return _("File");
+	if (!strcasecmp(dot, ".pkg")) return _("PS4 package");
+	if (!strcasecmp(dot, ".zip") || !strcasecmp(dot, ".7z") || !strcasecmp(dot, ".rar")) { snprintf(buf, sizeof(buf), "%s %s", dot + 1, _("archive")); goto upper; }
+	if (!strcasecmp(dot, ".srt") || !strcasecmp(dot, ".ass") || !strcasecmp(dot, ".vtt")) return _("Subtitles");
+	if (!strcasecmp(dot, ".png") || !strcasecmp(dot, ".jpg") || !strcasecmp(dot, ".jpeg") || !strcasecmp(dot, ".bmp")) { snprintf(buf, sizeof(buf), "%s %s", dot + 1, _("image")); goto upper; }
+	if (!strcasecmp(dot, ".json") || !strcasecmp(dot, ".shn") || !strcasecmp(dot, ".mc4")) return _("Cheat file");
+	if (!strcasecmp(dot, ".txt") || !strcasecmp(dot, ".ini") || !strcasecmp(dot, ".xml") || !strcasecmp(dot, ".log")) return _("Text");
+	if (!strcasecmp(dot, ".bin") || !strcasecmp(dot, ".elf") || !strcasecmp(dot, ".self") || !strcasecmp(dot, ".sprx")) return _("Binary");
+	snprintf(buf, sizeof(buf), "%s %s", dot + 1, _("file"));
+upper:
+	for (char* p = buf; *p && *p != ' '; p++)
+		if (*p >= 'a' && *p <= 'z') *p -= 32;
+	return buf;
+}
+
+int nv_file_icon(const nv_file_t* f, uint32_t* c1, uint32_t* c2)
+{
+	const char* dot = strrchr(f->name, '.');
+
+	if (f->is_dir) { *c1 = 0x6CC6FFFF; *c2 = 0x2D7FF9FF; return NVI_FILES; }
+	if (nv_is_video_file(f->name)) { *c1 = 0xFF7A93FF; *c2 = 0xE0245EFF; return NVI_VIDEO; }
+	if (nv_is_audio_file(f->name)) { *c1 = 0xFF6FAEFF; *c2 = 0xFF2D55FF; return NVI_MUSIC; }
+	if (dot && !strcasecmp(dot, ".pkg")) { *c1 = 0x8C9BFFFF; *c2 = 0x4253E6FF; return NVI_PKG; }
+	if (dot && (!strcasecmp(dot, ".zip") || !strcasecmp(dot, ".7z") || !strcasecmp(dot, ".rar"))) { *c1 = 0x43E3C8FF; *c2 = 0x0E9F9AFF; return NVI_ZIP; }
+	if (dot && (!strcasecmp(dot, ".png") || !strcasecmp(dot, ".jpg") || !strcasecmp(dot, ".jpeg"))) { *c1 = 0xFFC04DFF; *c2 = 0xFF7A1AFF; return NVI_IMAGE; }
+	if (dot && (!strcasecmp(dot, ".json") || !strcasecmp(dot, ".shn") || !strcasecmp(dot, ".mc4"))) { *c1 = 0xFFC04DFF; *c2 = 0xFF7A1AFF; return NVI_CHEATS; }
+	if (dot && (!strcasecmp(dot, ".txt") || !strcasecmp(dot, ".ini") || !strcasecmp(dot, ".xml") || !strcasecmp(dot, ".srt") || !strcasecmp(dot, ".log"))) { *c1 = 0x9AA6BCFF; *c2 = 0x4A5568FF; return NVI_TEXT; }
+	*c1 = 0x9AA6BCFF; *c2 = 0x4A5568FF;
+	return NVI_FILE;
+}
 
 int nv_files_actions(int focus, int* out)
 {
@@ -590,6 +646,8 @@ int nv_files_actions(int focus, int* out)
 	if (f && (_ends_with(f->name, ".zip") || _ends_with(f->name, ".7z") || _ends_with(f->name, ".rar")))
 		out[n++] = ACT_EXTRACT;
 	if (f && _ends_with(f->name, ".pkg")) out[n++] = ACT_PKG;
+	if (f && !f->is_dir && nv_lib_kind_for(f->name) >= 0) out[n++] = ACT_LIBRARY;
+	if (f && !f->is_dir) out[n++] = ACT_SHARE;
 	if (f) out[n++] = ACT_DETAILS;
 	if (f) out[n++] = ACT_DELETE;
 
@@ -710,15 +768,65 @@ void nv_files_run(int act, int focus)
 	case ACT_PKG:
 		if (f) _pkg_details(path);
 		break;
+
+	case ACT_LIBRARY:
+	{
+		int any = 0;
+		/* every marked song or video, or the focused one */
+		for (int i = 0; i < files_count; i++)
+			if (files[i].marked && !files[i].is_dir && nv_lib_kind_for(files[i].name) >= 0)
+				any++;
+
+		if (!any && f)
+			nv_lib_add_dialog(path);
+		else if (any)
+		{
+			char** list = calloc(any, sizeof(char*));
+			int n = 0;
+			for (int i = 0; i < files_count && n < any; i++)
+				if (files[i].marked && !files[i].is_dir && nv_lib_kind_for(files[i].name) >= 0)
+				{
+					_join(dst, sizeof(dst), cwd, files[i].name);
+					list[n++] = strdup(dst);
+					files[i].marked = 0;
+				}
+			for (int i = 0; i < n; i++)
+			{
+				if (i == 0)
+				{
+					if (!nv_lib_add_dialog(list[0])) break;
+				}
+				else
+				{
+					extern int nv_lib_last_kind, nv_lib_last_index;
+					nv_lib_add(nv_lib_last_kind, nv_lib_last_index, list[i]);
+				}
+			}
+			for (int i = 0; i < n; i++) free(list[i]);
+			free(list);
+		}
+		break;
+	}
+
+	case ACT_SHARE:
+		if (!f) break;
+		if (!nv_web_running())
+		{
+			if (!show_dialog(DIALOG_TYPE_YESNO, "%s\n\n%s", _("Turn on phone & PC sharing?"),
+				_("Anyone on your Wi-Fi can open the PS4 files while it is on. It turns off by itself after 15 idle minutes.")))
+				break;
+			if (!nv_web_start(nv_cfg.web_port))
+			{
+				show_message(_("Sharing could not start. Another app may use the port."));
+				break;
+			}
+		}
+		show_message("%s\n\nhttp://%s:%d/dl%s\n\n%s", _("Open this address on your phone or PC to download the file:"),
+			nv_local_ip(), nv_web_port(), path, _("Or open the main address and browse to it."));
+		break;
 	}
 }
 
-void nv_files_action_menu(int i)
-{
-	(void) i;   // the popup lives in menu_nova.c
-}
-
-void nv_set_menu(int id);
 
 /* plays a video full screen, or starts a song and opens Now Playing */
 int nv_play_media(const char* folder, const char* name)

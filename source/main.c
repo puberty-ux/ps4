@@ -26,6 +26,8 @@
 #include "menu_gui.h"
 #include "nova.h"
 
+void nv_settings_sync(void);
+
 //Font
 #include "libfont.h"
 #include "ttf_render.h"
@@ -56,7 +58,7 @@ app_config_t apollo_config = {
     .app_ver = {0},
     .save_db = ONLINE_URL,
     .ftp_url = "",
-    .music = 1,
+    .music = 0,
     .doSort = 1,
     .doAni = 1,
     .update = 1,
@@ -202,7 +204,6 @@ static const char* get_button_prompts(char* prompt)
 			snprintf(prompt, 0xFF, "\x10 %s    \x13 %s    \x11 %s", _("Select"), _("Back"), _("Refresh"));
 			break;
 
-		case MENU_SETTINGS:
 		case MENU_CODE_OPTIONS:
 			snprintf(prompt, 0xFF, "\x10 %s    \x13 %s", _("Select"), _("Back"));
 			break;
@@ -219,31 +220,6 @@ static const char* get_button_prompts(char* prompt)
 
 		case MENU_HEX_EDITOR:
 			snprintf(prompt, 0xFF, "\x10 %s    \x11 %s    \x12 %s    \x13 %s", _("Value Up"), _("Value Down"), _("Search"), _("Exit"));
-			break;
-
-		case MENU_NOVA_GAMES:
-			snprintf(prompt, 0xFF, "\x10 %s    \x13 %s    \x11 %s", _("Cheats & saves"), _("Back"), _("Rescan"));
-			break;
-
-		case MENU_NOVA_GAME:
-		case MENU_NOVA_NETWORK:
-			snprintf(prompt, 0xFF, "\x10 %s    \x13 %s", _("Select"), _("Back"));
-			break;
-
-		case MENU_NOVA_FILES:
-			snprintf(prompt, 0xFF, "\x10 %s    \x12 %s    \x11 %s    R2 %s    \x13 %s", _("Open"), _("Actions"), _("Mark"), _("Paste"), _("Up"));
-			break;
-
-		case MENU_NOVA_STREAM:
-			snprintf(prompt, 0xFF, "%s    \x13 %s", _("Left/Right: switch guide"), _("Back"));
-			break;
-
-		case MENU_NOVA_SYSTEM:
-			snprintf(prompt, 0xFF, "%s    \x10 %s    \x13 %s", _("Left/Right: change"), _("Select"), _("Back"));
-			break;
-
-		case MENU_NOVA_MUSIC:
-			snprintf(prompt, 0xFF, "\x10 %s    L1/R1 %s    %s    \x12 %s    \x13 %s", _("Play / Pause"), _("Prev / Next"), _("Left/Right: -10s / +10s"), _("Stop"), _("Back"));
 			break;
 
 		case MENU_MAIN_SCREEN:
@@ -266,11 +242,18 @@ static void helpFooter(void)
 		alpha = (dec > alpha) ? 0 : (alpha - dec);
 	}
 
-	SetFontSize(APP_FONT_SIZE_DESCRIPTION);
-	SetFontAlign(FONT_ALIGN_SCREEN_CENTER);
-	SetFontColor(APP_FONT_COLOR | alpha, 0);
-	DrawString(0, SCREEN_HEIGHT - 94, get_button_prompts(footer));
-	SetFontAlign(FONT_ALIGN_LEFT);
+	get_button_prompts(footer);
+	if (!footer[0])
+		return;
+
+	/* v2: hints sit at the bottom of the panel they belong to */
+	int x = NV_MAIN_X + 33;
+	if (menu_id == MENU_CODE_OPTIONS || menu_id == MENU_PATCH_VIEW || menu_id == MENU_SAVE_DETAILS)
+		x = 600 + 39;
+	else if (menu_id == MENU_CREDITS || menu_id == MENU_HEX_EDITOR)
+		x = NV_MARGIN + 39;
+
+	nv_hints(x, NV_BOTTOM - 46, footer, alpha / 255.0f);
 }
 
 static int initPad(void)
@@ -661,6 +644,8 @@ s32 main(s32 argc, const char* argv[])
 	}
 
 	// Create a renderer (OpenGL ES2)
+	// smooth (bilinear) scaling for icons, the logo and game art
+	SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "linear");
 	renderer = SDL_CreateRenderer(window, 0, SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC);
 	if (!renderer) {
 		LOG("SDL_CreateRenderer: %s", SDL_GetError());
@@ -743,6 +728,9 @@ s32 main(s32 argc, const char* argv[])
 	SetCurrentFont(font_adonais_regular);
 
 	registerSpecialChars();
+	nv_ui_load();
+	nv_config_load();
+	nv_settings_sync();
 	initMenuOptions();
 
 #ifndef APOLLO_ENABLE_LOGGING
@@ -755,7 +743,7 @@ s32 main(s32 argc, const char* argv[])
 	update_callback(!apollo_config.update);
 
 	// re-apply a fan mode the user chose earlier (factory mode touches nothing)
-	if (nv_fan_mode() != 0)
+	if (nv_fan_mode() != 0 && nv_fan_supported())
 		nv_fan_set_mode(nv_fan_mode());
 
 	// Start BGM audio thread
@@ -778,6 +766,7 @@ s32 main(s32 argc, const char* argv[])
 
 		nv_frame_begin();
 		nv_ftp_tick();
+		nv_web_tick();
 		nv_fan_tick();
 
 		orbisPadUpdate();

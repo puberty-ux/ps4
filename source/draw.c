@@ -80,136 +80,41 @@ void DrawBackground2D(u32 rgba)
 	SDL_RenderFillRect(renderer, &rect);
 }
 
-void _drawListBackground(int off, int icon)
+/* Apollo screens that still draw their own content (about, hex editor ...)
+ * get the v2 window: wallpaper, menu bar and one glass panel with a title.
+ * With xOff > 0 they are a sheet sliding over the screen behind. */
+void DrawHeader(int icon, int xOff, const char * hdrTitle, const char * headerSubTitle, u32 rgba, u32 bgrgba, int mode)
 {
-	switch (icon)
+	(void) icon;
+	(void) rgba;
+	(void) bgrgba;
+
+	if (xOff > 0 || mode)
 	{
-		case cat_db_png_index:
-		case cat_usb_png_index:
-		case cat_hdd_png_index:
-		case cat_opt_png_index:
-		case cat_bup_png_index:
-		case cat_warning_png_index:
-			nv_panel(help_png_x, help_png_y - 20, help_png_w, help_png_h + 20, 1.0f);
-			break;
-
-		case cat_sav_png_index:
-			nv_panel(help_png_x, help_png_y - 20, help_png_w, help_png_h + 20, 1.0f);
-
-			if (menu_textures[icon_png_file_index].size)
-			{
-				nv_fill_round(SCREEN_WIDTH - 412, help_png_y - 4, menu_textures[icon_png_file_index].width + 24, menu_textures[icon_png_file_index].height + 24, 22, 0x0B101BE0);
-				DrawTexture(&menu_textures[icon_png_file_index], SCREEN_WIDTH - 400, help_png_y + 8, 0, menu_textures[icon_png_file_index].width, menu_textures[icon_png_file_index].height, 0xFFFFFF00 | 0xFF);
-			}
-			break;
-
-		case cat_cheats_png_index:
-			nv_panel(off + MENU_ICON_OFF, help_png_y - 20, (SCREEN_WIDTH - 75) - off - MENU_ICON_OFF, help_png_h + 20, 1.0f);
-			break;
-
-		case cat_about_png_index:
-			break;
-
-		default:
-			break;
+		int x = xOff > 0 ? xOff : NV_MAIN_X;
+		nv_fill_rect(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, 0x00000073);
+		nv_shadow(x, NV_TOP, NV_MAIN_R - x, NV_BOTTOM - NV_TOP, NV_RADIUS, 1.0f);
+		nv_fill_round(x, NV_TOP, NV_MAIN_R - x, NV_BOTTOM - NV_TOP, NV_RADIUS, 0x1B2036F5);
+		nv_stroke_round(x, NV_TOP, NV_MAIN_R - x, NV_BOTTOM - NV_TOP, NV_RADIUS, 2, NV_GLASS_LINE);
+		nv_tx_fit(x + 39, NV_TOP + 12, NV_MAIN_R - x - 78, hdrTitle, NV_PX_BODY + 2, 1, NV_TEXT);
+		if (headerSubTitle)
+			nv_tx_fit(x + 39, NV_TOP + 50, NV_MAIN_R - x - 78, headerSubTitle, NV_PX_TINY - 1, 0, NV_MUTED);
+		return;
 	}
+
+	nv_wallpaper();
+	nv_menubar(1.0f);
+	nv_glass(NV_MARGIN, NV_TOP, NV_MAIN_R - NV_MARGIN, NV_BOTTOM - NV_TOP, NV_RADIUS, 1.0f);
+	nv_tx_fit(NV_MARGIN + 39, NV_TOP + 6, 1100, hdrTitle, NV_PX_H3 + 2, 1, NV_TEXT);
+	if (headerSubTitle)
+		nv_tx_r(NV_MAIN_R - 39, NV_TOP + 18, headerSubTitle, NV_PX_SMALL, 0, NV_MUTED);
 }
 
 void DrawHeader_Ani(int icon, const char * hdrTitle, const char * headerSubTitle, u32 rgba, u32 bgrgba, int ani, int div)
 {
-	u8 icon_a = (u8)(((ani * 2) > 0xFF) ? 0xFF : (ani * 2));
-	char headerTitle[44];
-	snprintf(headerTitle, sizeof(headerTitle), "%.40s%s", hdrTitle, (strlen(hdrTitle) > 40 ? "..." : ""));
-
-	//------------ Backgrounds
-	
-	//Background
-	DrawBackgroundTexture(0, (u8)bgrgba);
-
-	_drawListBackground(0, icon);
-	//------------- Menu Bar
-/*
-	int cnt, cntMax = ((ani * div) > (SCREEN_WIDTH - 75)) ? (SCREEN_WIDTH - 75) : (ani * div);
-	for (cnt = MENU_ICON_OFF; cnt < cntMax; cnt++)
-		DrawTexture(&menu_textures[header_line_png_index], cnt, 40, 0, menu_textures[header_line_png_index].width, menu_textures[header_line_png_index].height / 2, 0xffffffff);
-
-	DrawTexture(&menu_textures[header_dot_png_index], cnt - 4, 40, 0, menu_textures[header_dot_png_index].width / 2, menu_textures[header_dot_png_index].height / 2, 0xffffff00 | icon_a);
-*/
-
-	//header mini icon
-	DrawTextureCenteredX(&menu_textures[icon], MENU_ICON_OFF - 20, 32, 0, 96, 96, 0xffffff00 | icon_a);
-
-	//header title string
-	SetFontColor(rgba | icon_a, 0);
-	SetFontSize(APP_FONT_SIZE_TITLE);
-	DrawString(MENU_ICON_OFF + 40, 31, headerTitle);
-
-	//header sub title string
-	if (headerSubTitle)
-	{
-		int width = (SCREEN_WIDTH - 75) - (MENU_ICON_OFF + MENU_TITLE_OFF + WidthFromStr(headerTitle)) - 30;
-		SetFontSize(APP_FONT_SIZE_SUBTITLE);
-		char * tName = strdup(headerSubTitle);
-		while (WidthFromStr(tName) > width)
-		{
-			tName[strlen(tName) - 1] = 0;
-		}
-		SetFontAlign(FONT_ALIGN_RIGHT);
-		DrawString(SCREEN_WIDTH - 75, 35, tName);
-		free(tName);
-		SetFontAlign(FONT_ALIGN_LEFT);
-	}
-}
-
-void DrawHeader(int icon, int xOff, const char * hdrTitle, const char * headerSubTitle, u32 rgba, u32 bgrgba, int mode)
-{
-	char headerTitle[44];
-	snprintf(headerTitle, sizeof(headerTitle), "%.40s%s", hdrTitle, (strlen(hdrTitle) > 40 ? "..." : ""));
-
-	//Background
-	DrawBackgroundTexture(xOff, (u8)bgrgba);
-
-	_drawListBackground(xOff, icon);
-	//------------ Menu Bar
-/*
-	int cnt = 0;
-	for (cnt = xOff + MENU_ICON_OFF; cnt < (SCREEN_WIDTH - 75); cnt++)
-		DrawTexture(&menu_textures[header_line_png_index], cnt, 55, 0, menu_textures[header_line_png_index].width, menu_textures[header_line_png_index].height / 2, 0xffffffff);
-
-	DrawTexture(&menu_textures[header_dot_png_index], cnt - 4, 55, 0, menu_textures[header_dot_png_index].width / 2, menu_textures[header_dot_png_index].height / 2, 0xffffffff);
-*/
-
-	//header mini icon
-	//header title string
-	SetFontColor(rgba, 0);
-	if (mode)
-	{
-		DrawTextureCenteredX(&menu_textures[icon], xOff + MENU_ICON_OFF - 12, 40, 0, 64, 64, 0xffffffff);
-		SetFontSize(APP_FONT_SIZE_SUBTITLE);
-		DrawString(xOff + MENU_ICON_OFF + 40, 35, headerTitle);
-	}
-	else
-	{
-		DrawTextureCenteredX(&menu_textures[icon], xOff + MENU_ICON_OFF - 20, 32, 0, 96, 96, 0xffffffff);
-		SetFontSize(APP_FONT_SIZE_TITLE);
-		DrawString(xOff + MENU_ICON_OFF + 40, 31, headerTitle);
-	}
-
-	//header sub title string
-	if (headerSubTitle)
-	{
-		int width = (SCREEN_WIDTH - 75) - (MENU_ICON_OFF + MENU_TITLE_OFF + WidthFromStr(headerTitle)) - 30;
-		SetFontSize(APP_FONT_SIZE_SUBTITLE);
-		char * tName = strdup(headerSubTitle);
-		while (WidthFromStr(tName) > width)
-		{
-			tName[strlen(tName) - 1] = 0;
-		}
-		SetFontAlign(FONT_ALIGN_RIGHT);
-		DrawString(SCREEN_WIDTH - 75, 35, tName);
-		free(tName);
-		SetFontAlign(FONT_ALIGN_LEFT);
-	}
+	(void) ani;
+	(void) div;
+	DrawHeader(icon, 0, hdrTitle, headerSubTitle, rgba, bgrgba, 0);
 }
 
 void DrawBackgroundTexture(int x, u8 alpha)
@@ -264,78 +169,43 @@ void DrawTextureRotated(png_texture* tex, int x, int y, int z, int w, int h, u32
 	SDL_RenderCopyEx(renderer, tex->texture, NULL, &dest, angle, NULL, SDL_FLIP_NONE);
 }
 
+/* opening and closing: the Nova Star grows in over the night-sky wallpaper */
 void drawSplashLogo(int mode)
 {
-	int ani, max;
+	uint32_t start = SDL_GetTicks();
+	const float dur = 450.0f;
 
-	if (mode > 0)
+	for (;;)
 	{
-		ani = 0;
-		max = MENU_ANI_MAX;
-	}
-	else
-	{
-		ani = MENU_ANI_MAX;
-		max = 0;
-	}
+		float t = (SDL_GetTicks() - start) / dur;
+		if (t > 1) t = 1;
+		float k = nv_ease_out(mode > 0 ? t : 1 - t);
 
-	for (; ani != max; ani += mode)
-	{
-		// clear the current display buffer
+		SDL_SetRenderDrawColor(renderer, 0, 0, 0, 0xFF);
 		SDL_RenderClear(renderer);
-		DrawBackground2D(0x000000FF);
-		
-		//------------ Backgrounds
-		int logo_a_t = ((ani < 0x20) ? 0 : ((ani - 0x20)*3));
-		if (logo_a_t > 0xFF)
-			logo_a_t = 0xFF;
-		u8 logo_a = (u8)logo_a_t;
+		DrawTexture(&menu_textures[bgimg_jpg_index], 0, 0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, 0xFFFFFF00 | (u8)(k * 255));
 
-		SDL_SetTextureAlphaMod(menu_textures[buk_scr_png_index].texture, logo_a);
+		int s = 180 + (int)(k * 60);
+		DrawTexture(&menu_textures[logo_png_index], (SCREEN_WIDTH - s) / 2, (SCREEN_HEIGHT - s) / 2 - 60, 0, s, s, 0xFFFFFF00 | (u8)(k * 255));
+		nv_tx_c(SCREEN_WIDTH / 2, SCREEN_HEIGHT / 2 + 110, "Nova Vault", NV_PX_H2, 1, nv_alpha(NV_TEXT, k));
 
-		//App description
-		DrawTextureCentered(&menu_textures[buk_scr_png_index], SCREEN_WIDTH/2, SCREEN_HEIGHT /2, 0, menu_textures[buk_scr_png_index].width, menu_textures[buk_scr_png_index].height, 0xFFFFFF00 | logo_a);
-
-		//flush and flip
 		SDL_RenderPresent(renderer);
+		if (t >= 1)
+			break;
 	}
 }
 
 void drawEndLogo(void)
 {
-	SDL_Rect rect = {
-		.x = 0,
-		.w = SCREEN_WIDTH,
-	};
-
-	for (rect.h = 0; rect.h <= SCREEN_HEIGHT/2; rect.h += 3)
-	{
-		// clear the current display buffer
-		SDL_RenderClear(renderer);
-		DrawBackground2D(NV_BG);
-
-		//App description
-		DrawTextureCentered(&menu_textures[logo_png_index], SCREEN_WIDTH/2, SCREEN_HEIGHT /2, 0, menu_textures[logo_png_index].width *3/4, menu_textures[logo_png_index].height *3/4, 0xFFFFFF00 | 0xFF);
-
-		rect.y = 0;
-		SDL_SetRenderDrawColor(renderer, 0, 0, 0, 0xFF);
-		SDL_RenderFillRect(renderer, &rect);
-
-		rect.y = SCREEN_HEIGHT - rect.h;
-		SDL_RenderFillRect(renderer, &rect);
-
-		//flush and flip
-		SDL_RenderPresent(renderer);
-	}
+	drawSplashLogo(-1);
 }
 
 void Draw_MainMenu_Ani(void)
 {
-	// the dashboard animates itself (spring slide + fade) without blocking input
 	nv_screen_enter();
 }
 
 void Draw_MainMenu(void)
 {
-	nv_draw_dashboard(menu_sel);
+	nv_home_draw();
 }

@@ -1,20 +1,24 @@
 /*
- * Nova Vault - UI kit: rounded glass panels, spring animation, text helpers
- * and the new main dashboard.
+ * Nova Vault - v2 UI kit: glass panels, spring animation, crisp text,
+ * icons, controls, the menu bar, sidebar sections and the icon rail.
  * Copyright (C) 2026 puberty-ux and contributors. GPL-3.0.
  */
 #include <string.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <math.h>
+#include <time.h>
 #include <mini18n.h>
 #include <SDL2/SDL.h>
 
 #include "saves.h"
 #include "menu.h"
 #include "libfont.h"
+#include "ttf_render.h"
+#include "orbisPad.h"
+#include "settings.h"
+#include <orbis/Rtc.h>
 #include "nova.h"
-
-#define NV_PI 3.14159265f
 
 /*
  * The toolchain's SDL headers are older than the SDL-PS4 2.0.18 library we
@@ -86,8 +90,29 @@ void nv_screen_enter(void)
 
 float nv_screen_t(void)
 {
-	float t = (SDL_GetTicks() - nv_enter_ticks) / 320.0f;
+	if (!apollo_config.doAni)
+		return 1.0f;
+
+	float t = (SDL_GetTicks() - nv_enter_ticks) / 260.0f;
 	return nv_ease_out(t);
+}
+
+int nv_screen_dy(void)
+{
+	return (int)((1.0f - nv_screen_t()) * 28);
+}
+
+uint32_t nv_mix(uint32_t x, uint32_t y, float t)
+{
+	if (t <= 0) return x;
+	if (t >= 1) return y;
+	uint32_t out = 0;
+	for (int sh = 0; sh < 32; sh += 8)
+	{
+		int ca = (x >> sh) & 0xFF, cb = (y >> sh) & 0xFF;
+		out |= (uint32_t)(ca + (cb - ca) * t) << sh;
+	}
+	return out;
 }
 
 uint32_t nv_alpha(uint32_t rgba, float a)
@@ -269,58 +294,18 @@ void nv_shadow(int x, int y, int w, int h, int r, float a)
 	nv_fill_round(x, y + 6, w, h + 2, r, nv_alpha(0x00000040, a));
 }
 
+
+void nv_glass(int x, int y, int w, int h, int r, float a)
+{
+	if (a <= 0.01f) return;
+	nv_shadow(x, y, w, h, r, a * 0.7f);
+	nv_fill_round(x, y, w, h, r, nv_alpha(NV_GLASS, a));
+	nv_stroke_round(x, y, w, h, r, 2, nv_alpha(NV_GLASS_LINE, a));
+}
+
 void nv_panel(int x, int y, int w, int h, float a)
 {
-	nv_shadow(x, y, w, h, 28, a);
-	nv_fill_round_vgrad(x, y, w, h, 28, nv_alpha(0x1A2236E0, a), nv_alpha(0x121827E6, a));
-	nv_stroke_round(x, y, w, h, 28, 2, nv_alpha(0xFFFFFF16, a));
-}
-
-/* selection pill that glides between rows; one per key (screen) */
-#define NV_HL_KEYS 32
-static struct { float x, y, w, h; int init; } nv_hl[NV_HL_KEYS];
-
-void nv_highlight(int key, int x, int y, int w, int h, float a)
-{
-	key = (key < 0 ? -key : key) % NV_HL_KEYS;
-
-	if (!nv_hl[key].init || fabsf(nv_hl[key].y - y) > 900)
-	{
-		nv_hl[key].x = x; nv_hl[key].y = y; nv_hl[key].w = w; nv_hl[key].h = h;
-		nv_hl[key].init = 1;
-	}
-
-	nv_hl[key].x = nv_spring(nv_hl[key].x, x, 18);
-	nv_hl[key].y = nv_spring(nv_hl[key].y, y, 18);
-	nv_hl[key].w = nv_spring(nv_hl[key].w, w, 18);
-	nv_hl[key].h = nv_spring(nv_hl[key].h, h, 18);
-
-	int hx = nv_hl[key].x, hy = nv_hl[key].y, hw = nv_hl[key].w, hh = nv_hl[key].h;
-
-	nv_fill_round(hx - 4, hy - 4, hw + 8, hh + 8, 20, nv_alpha(0x4D8DFF22, a));
-	nv_fill_round_vgrad(hx, hy, hw, hh, 16, nv_alpha(0x3A6FE0F0, a), nv_alpha(0x2B58C4F0, a));
-	nv_stroke_round(hx, hy, hw, hh, 16, 2, nv_alpha(0xFFFFFF40, a));
-}
-
-/* selection overlay drawn on top of Apollo's list text: translucent, spring animated */
-void nv_select_bar(int key, int x, int y, int w, int h, uint8_t alpha)
-{
-	float a = alpha / 255.0f;
-	key = 16 + ((key < 0 ? -key : key) % 16);
-
-	if (!nv_hl[key].init || fabsf(nv_hl[key].y - y) > 600 || fabsf(nv_hl[key].x - x) > 600)
-	{
-		nv_hl[key].x = x; nv_hl[key].y = y; nv_hl[key].w = w; nv_hl[key].h = h;
-		nv_hl[key].init = 1;
-	}
-	nv_hl[key].x = nv_spring(nv_hl[key].x, x, 20);
-	nv_hl[key].y = nv_spring(nv_hl[key].y, y, 20);
-	nv_hl[key].w = nv_spring(nv_hl[key].w, w, 20);
-
-	int hx = nv_hl[key].x, hy = nv_hl[key].y, hw = nv_hl[key].w;
-	nv_fill_round(hx, hy - 4, hw, h + 8, 14, nv_alpha(0x4D8DFF30, a));
-	nv_stroke_round(hx, hy - 4, hw, h + 8, 14, 2, nv_alpha(0x7EAEFFA0, a));
-	nv_fill_round(hx + 8, hy + 4, 6, h - 8, 3, nv_alpha(0x7EAEFFFF, a));
+	nv_glass(x, y, w, h, NV_RADIUS, a);
 }
 
 void nv_progress(int x, int y, int w, int h, float frac, uint32_t rgba)
@@ -328,281 +313,619 @@ void nv_progress(int x, int y, int w, int h, float frac, uint32_t rgba)
 	if (frac < 0) frac = 0;
 	if (frac > 1) frac = 1;
 
-	nv_fill_round(x, y, w, h, h / 2, 0xFFFFFF18);
+	nv_fill_round(x, y, w, h, h / 2, nv_alpha(0xFFFFFF1F, (rgba & 0xFF) / 255.0f));
 	if (frac > 0)
 		nv_fill_round(x, y, (int)(w * frac) < h ? h : (int)(w * frac), h, h / 2, rgba);
 }
 
-void nv_toggle(int x, int y, int on, float a)
+/* arc from 12 o'clock, clockwise */
+void nv_ring(int cx, int cy, int r, int thick, float frac, uint32_t rgba, float a)
 {
-	nv_fill_round(x, y, 76, 40, 20, nv_alpha(on ? NV_ACCENT_DEEP : 0x3A4560FF, a));
-	nv_fill_circle(on ? x + 56 : x + 20, y + 20, 16, nv_alpha(0xFFFFFFFF, a));
+	#define RING_SEGS 72
+	SDL_Vertex v[(RING_SEGS + 1) * 2];
+	int idx[RING_SEGS * 6];
+
+	for (int pass = 0; pass < 2; pass++)
+	{
+		float f = pass ? frac : 1.0f;
+		uint32_t c = pass ? nv_alpha(rgba, a) : nv_alpha(0xFFFFFF1F, a);
+		if (f <= 0.001f) continue;
+		if (f > 1) f = 1;
+
+		int segs = (int)(RING_SEGS * f);
+		if (segs < 2) segs = 2;
+		SDL_Color col = { RGBA_R(c), RGBA_G(c), RGBA_B(c), RGBA_A(c) };
+
+		for (int i = 0; i <= segs; i++)
+		{
+			float ang = -NV_PI / 2 + 2 * NV_PI * f * i / segs;
+			float co = cosf(ang), si = sinf(ang);
+			v[i * 2].position.x = cx + co * r;
+			v[i * 2].position.y = cy + si * r;
+			v[i * 2 + 1].position.x = cx + co * (r - thick);
+			v[i * 2 + 1].position.y = cy + si * (r - thick);
+			v[i * 2].color = v[i * 2 + 1].color = col;
+			v[i * 2].tex_coord.x = v[i * 2].tex_coord.y = 0;
+			v[i * 2 + 1].tex_coord.x = v[i * 2 + 1].tex_coord.y = 0;
+		}
+		for (int i = 0; i < segs; i++)
+		{
+			idx[i * 6 + 0] = i * 2;     idx[i * 6 + 1] = i * 2 + 1; idx[i * 6 + 2] = i * 2 + 2;
+			idx[i * 6 + 3] = i * 2 + 2; idx[i * 6 + 4] = i * 2 + 1; idx[i * 6 + 5] = i * 2 + 3;
+		}
+		SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+		SDL_RenderGeometry(renderer, NULL, v, (segs + 1) * 2, idx, segs * 6);
+
+		/* round caps on the value arc */
+		if (pass && f < 1)
+		{
+			int cr = thick / 2;
+			float a0 = -NV_PI / 2, a1 = -NV_PI / 2 + 2 * NV_PI * f;
+			nv_fill_circle(cx + cosf(a0) * (r - cr), cy + sinf(a0) * (r - cr), cr, c);
+			nv_fill_circle(cx + cosf(a1) * (r - cr), cy + sinf(a1) * (r - cr), cr, c);
+		}
+	}
+}
+
+void nv_switch(int x, int y, int on, float a)
+{
+	nv_fill_round(x, y, 69, 42, 21, nv_alpha(on ? NV_GREEN : 0xFFFFFF38, a));
+	nv_fill_circle(on ? x + 69 - 21 : x + 21, y + 21, 16, nv_alpha(0x00000030, a));
+	nv_fill_circle(on ? x + 69 - 21 : x + 21, y + 21, 15, nv_alpha(0xFFFFFFFF, a));
+}
+
+/* selection that glides between rows; one per key */
+#define NV_HL_KEYS 32
+static struct { float x, y, w, h; int init; } nv_hl[NV_HL_KEYS];
+
+void nv_row_sel_snap(int key)
+{
+	nv_hl[(key < 0 ? -key : key) % NV_HL_KEYS].init = 0;
+}
+
+void nv_row_sel(int key, int x, int y, int w, int h, int r, float a)
+{
+	key = (key < 0 ? -key : key) % NV_HL_KEYS;
+
+	if (!nv_hl[key].init || fabsf(nv_hl[key].y - y) > 700 || fabsf(nv_hl[key].x - x) > 700 || !apollo_config.doAni)
+	{
+		nv_hl[key].x = x; nv_hl[key].y = y; nv_hl[key].w = w; nv_hl[key].h = h;
+		nv_hl[key].init = 1;
+	}
+
+	nv_hl[key].x = nv_spring(nv_hl[key].x, x, 22);
+	nv_hl[key].y = nv_spring(nv_hl[key].y, y, 22);
+	nv_hl[key].w = nv_spring(nv_hl[key].w, w, 22);
+	nv_hl[key].h = nv_spring(nv_hl[key].h, h, 22);
+
+	int hx = nv_hl[key].x, hy = nv_hl[key].y, hw = nv_hl[key].w, hh = nv_hl[key].h;
+	nv_fill_round(hx, hy, hw, hh, r, nv_alpha(NV_SEL, a));
+	nv_stroke_round(hx, hy, hw, hh, r, 2, nv_alpha(NV_SEL_LINE, a));
+}
+
+void nv_wallpaper(void)
+{
+	DrawBackgroundTexture(0, 0xFF);
 }
 
 /* ===================================================================== */
 /*  Text                                                                  */
 /* ===================================================================== */
 
-int nv_text(int x, int y, const char* s, int sw, int sh, uint32_t rgba)
+int draw_icon(int x, int y, char c);
+int skip_icon(int x, int y, char c);
+
+static int _line_h(int px)
 {
-	if (!s || !(rgba & 0xFF)) return x;
-	SetFontAlign(FONT_ALIGN_LEFT);
-	SetFontSize(sw, sh);
+	return (px * 4 + 2) / 3;
+}
+
+int nv_tx(int x, int y, const char* s, int px, int bold, uint32_t rgba)
+{
+	if (!s || !*s || !(rgba & 0xFF))
+		return x;
+
+	int sh = _line_h(px);
+	SetFontSize(px, sh - 4);
 	SetFontColor(rgba, 0);
-	return (int) DrawString(x, y, s);
+	ttf_set_weight(bold ? 1 : 0);
+	int end = display_ttf_string(x, y, s, rgba, 0, px, sh, &draw_icon);
+	ttf_set_weight(-1);
+	return end;
 }
 
-int nv_text_width(const char* s, int sw, int sh)
+int nv_tx_w(const char* s, int px, int bold)
 {
-	if (!s) return 0;
-	SetFontSize(sw, sh);
-	return WidthFromStr(s);
-}
+	if (!s || !*s)
+		return 0;
 
-int nv_text_right(int x, int y, const char* s, int sw, int sh, uint32_t rgba)
-{
-	return nv_text(x - nv_text_width(s, sw, sh), y, s, sw, sh, rgba);
-}
-
-int nv_text_center(int cx, int y, const char* s, int sw, int sh, uint32_t rgba)
-{
-	return nv_text(cx - nv_text_width(s, sw, sh) / 2, y, s, sw, sh, rgba);
-}
-
-void nv_text_fit(int x, int y, int maxw, const char* s, int sw, int sh, uint32_t rgba)
-{
-	char buf[256];
-
-	if (!s) return;
-	snprintf(buf, sizeof(buf), "%s", s);
-
-	if (nv_text_width(buf, sw, sh) > maxw)
-	{
-		/* binary search the longest prefix that fits with an ellipsis */
-		int lo = 0, hi = (int) strlen(buf), len = (int) strlen(buf);
-		char tmp[260];
-
-		while (lo < hi)
-		{
-			int mid = (lo + hi + 1) / 2;
-			while (mid > 0 && (buf[mid] & 0xC0) == 0x80) mid--;   /* UTF-8 boundary */
-			if (mid <= lo) { hi = lo; break; }
-			snprintf(tmp, sizeof(tmp), "%.*s\xE2\x80\xA6", mid, buf);
-			if (nv_text_width(tmp, sw, sh) <= maxw) lo = mid;
-			else hi = mid - 1;
-		}
-		while (lo > 0 && (buf[lo] & 0xC0) == 0x80) lo--;
-		while (lo > 0 && buf[lo - 1] == ' ') lo--;
-		(void) len;
-		snprintf(tmp, sizeof(tmp), "%.*s\xE2\x80\xA6", lo, buf);
-		nv_text(x, y, tmp, sw, sh, rgba);
-		return;
-	}
-	nv_text(x, y, buf, sw, sh, rgba);
-}
-
-int nv_pill(int x, int y, const char* s, uint32_t fg, uint32_t bg, float a)
-{
-	int w = nv_text_width(s, NV_FONT_TINY) + 36;
-	nv_fill_round(x, y, w, 44, 22, nv_alpha(bg, a));
-	nv_text(x + 18, y + 4, s, NV_FONT_TINY, nv_alpha(fg, a));
+	int sh = _line_h(px);
+	SetFontSize(px, sh - 4);
+	ttf_set_weight(bold ? 1 : 0);
+	int w = display_ttf_string(0, 0, s, 0, 0, px, sh, &skip_icon);
+	ttf_set_weight(-1);
 	return w;
 }
 
-void nv_header(const char* title, const char* subtitle, float a)
+int nv_tx_r(int right, int y, const char* s, int px, int bold, uint32_t rgba)
 {
-	float t = nv_screen_t();
-	int dy = (int)((1.0f - t) * 24);
-
-	nv_text(110, 40 + dy, title, NV_FONT_HERO, nv_alpha(NV_TEXT, a * t));
-	if (subtitle)
-		nv_text(112, 122 + dy, subtitle, NV_FONT_SMALL, nv_alpha(NV_MUTED, a * t));
+	return nv_tx(right - nv_tx_w(s, px, bold), y, s, px, bold, rgba);
 }
 
-void nv_icon_tile(int x, int y, int size, const char* label, uint32_t bg, float a)
+int nv_tx_c(int cx, int y, const char* s, int px, int bold, uint32_t rgba)
 {
-	nv_fill_round(x, y, size, size, size / 4, nv_alpha(bg, a));
-	if (label)
-		nv_text_center(x + size / 2, y + size / 2 - 26, label, NV_FONT_SMALL, nv_alpha(0xFFFFFFFF, a));
+	return nv_tx(cx - nv_tx_w(s, px, bold) / 2, y, s, px, bold, rgba);
 }
 
-/* ===================================================================== */
-/*  Main dashboard                                                        */
-/* ===================================================================== */
-
-typedef struct
+void nv_tx_fit(int x, int y, int maxw, const char* s, int px, int bold, uint32_t rgba)
 {
-	const char* name;
-	const char* desc;
-	const char* glyph;   /* short label drawn on the coloured tile */
-	uint32_t    tint;
-	int         menu;
-} nv_dash_item_t;
+	char tmp[300];
 
-static const nv_dash_item_t dash_items[] = {
-	{ "Games & Cheats",  "Your installed games with their exact version. Download GoldHEN cheats made for that version and community saves, in one place.", "GM", 0x2E6BE6FF, MENU_NOVA_GAMES },
-	{ "HDD Saves",       "Saves on the internal drive: resign, unlock, apply save patches, copy to USB, export decrypted files.", "HD", 0x24456EFF, MENU_HDD_SAVES },
-	{ "USB Saves",       "Saves on USB drives: import to the PS4, resign for your account, convert PS1/PS2 formats.", "US", 0x1F5A5AFF, MENU_USB_SAVES },
-	{ "Online Saves",    "Community saves from the Apollo database. Nova backs up your save to USB and asks before replacing it.", "DB", 0x13506AFF, MENU_ONLINE_DB },
-	{ "File Explorer",   "Browse the HDD and USB. Copy, cut, paste, rename, zip, unzip 7z/rar, see file details and install PKGs.", "FX", 0x5B3FA8FF, MENU_NOVA_FILES },
-	{ "Network & FTP",   "Start an FTP server to reach your PS4 from a PC, or browse a PC/NAS FTP server and download files.", "FT", 0x1F7A57FF, MENU_NOVA_NETWORK },
-	{ "Stream",          "Stream your PS4 screen to a PC or phone with Remote Play, step by step.", "ST", 0x8A3D6BFF, MENU_NOVA_STREAM },
-	{ "System & Fan",    "Live temperatures, fan threshold with an automatic safety mode, storage and system info.", "SY", 0x8A5A1EFF, MENU_NOVA_SYSTEM },
-	{ "Trophies",        "Back up trophy sets, lock or unlock trophies (local only).", "TR", 0x6B5B1EFF, MENU_TROPHIES },
-	{ "User Tools",      "Account activation, database rebuild, passcode recovery and other tools.", "UT", 0x404B66FF, MENU_USER_BACKUP },
-	{ "Settings",        "Sound, animations, sort order, online database and update options.", "SE", 0x3A4560FF, MENU_SETTINGS },
-	{ "About",           "Credits: Nova Vault is built on Apollo Save Tool by Bucanero.", "AB", 0x3A4560FF, MENU_CREDITS },
-};
+	if (!s || !*s)
+		return;
 
-#define DASH_COUNT ((int)(sizeof(dash_items) / sizeof(dash_items[0])))
+	if (nv_tx_w(s, px, bold) <= maxw)
+	{
+		nv_tx(x, y, s, px, bold, rgba);
+		return;
+	}
 
-int nv_dashboard_count(void)
-{
-	return DASH_COUNT;
+	/* binary search the longest prefix that fits with an ellipsis */
+	int lo = 0, hi = (int) strlen(s);
+	if (hi > 250) hi = 250;
+	while (lo < hi)
+	{
+		int mid = (lo + hi + 1) / 2;
+		while (mid > lo && (s[mid] & 0xC0) == 0x80) mid--;
+		if (mid <= lo) break;
+		snprintf(tmp, sizeof(tmp), "%.*s\xE2\x80\xA6", mid, s);
+		if (nv_tx_w(tmp, px, bold) <= maxw) lo = mid;
+		else hi = mid - 1;
+	}
+	while (lo > 0 && (s[lo] & 0xC0) == 0x80) lo--;
+	while (lo > 0 && s[lo - 1] == ' ') lo--;
+	snprintf(tmp, sizeof(tmp), "%.*s\xE2\x80\xA6", lo, s);
+	nv_tx(x, y, tmp, px, bold, rgba);
 }
 
-int nv_dashboard_target(int sel)
+int nv_tx_wrap(int x, int y, int maxw, const char* s, int px, int bold, uint32_t rgba, int line_h, int max_lines)
 {
-	if (sel < 0 || sel >= DASH_COUNT)
-		return MENU_MAIN_SCREEN;
-	return dash_items[sel].menu;
-}
-
-static void _draw_wrapped(int x, int y, int maxw, const char* text, int sw, int sh, uint32_t rgba, int line_h, int max_lines)
-{
-	char line[256] = "";
-	char word[128];
-	const char* p = text;
+	char line[400];
 	int lines = 0;
 
-	while (*p && lines < max_lines)
-	{
-		int n = 0;
-		while (*p == ' ') p++;
-		while (*p && *p != ' ' && n < (int)sizeof(word) - 1) word[n++] = *p++;
-		word[n] = 0;
-		if (!n) break;
+	if (!s) return 0;
 
-		char test[384];
-		snprintf(test, sizeof(test), "%s%s%s", line, line[0] ? " " : "", word);
-		if (nv_text_width(test, sw, sh) > maxw && line[0])
+	while (*s && lines < max_lines)
+	{
+		int len = 0, fit = 0;
+
+		if (*s == '\n') { s++; lines++; continue; }
+
+		/* grow word by word while it fits */
+		while (s[len] && s[len] != '\n')
 		{
-			nv_text(x, y + lines * line_h, line, sw, sh, rgba);
-			lines++;
-			snprintf(line, sizeof(line), "%s", word);
+			int next = len;
+			while (s[next] == ' ') next++;
+			while (s[next] && s[next] != ' ' && s[next] != '\n') next++;
+			if (next >= (int) sizeof(line) - 4) break;
+			snprintf(line, sizeof(line), "%.*s", next, s);
+			if (nv_tx_w(line, px, bold) > maxw && fit > 0) break;
+			fit = next;
+			len = next;
+			if (nv_tx_w(line, px, bold) > maxw) break;
 		}
+		if (fit == 0) fit = len ? len : 1;
+
+		snprintf(line, sizeof(line), "%.*s", fit, s);
+		if (lines == max_lines - 1 && s[fit] && s[fit] != '\n')
+			nv_tx_fit(x, y + lines * line_h, maxw, s, px, bold, rgba);
 		else
-			snprintf(line, sizeof(line), "%s", test);
+			nv_tx(x, y + lines * line_h, line, px, bold, rgba);
+
+		s += fit;
+		while (*s == ' ') s++;
+		if (*s == '\n') s++;
+		lines++;
+	}
+	return lines;
+}
+
+/* ===================================================================== */
+/*  Icons                                                                 */
+/* ===================================================================== */
+
+void nv_ui_load(void)
+{
+	LoadMenuTexture(APOLLO_APP_PATH "images/nova/glyphs64.png", nv_glyphs64_index);
+	LoadMenuTexture(APOLLO_APP_PATH "images/nova/glyphs128.png", nv_glyphs128_index);
+}
+
+void nv_icon(int id, int x, int y, int size, uint32_t rgba)
+{
+	int big = size > 72;
+	png_texture* t = &menu_textures[big ? nv_glyphs128_index : nv_glyphs64_index];
+	int cell = big ? 128 : 64;
+
+	if (!t->texture || id < 0 || id >= NVI_COUNT || !(rgba & 0xFF))
+		return;
+
+	SDL_Rect src = { (id % NVI_COLS) * cell, (id / NVI_COLS) * cell, cell, cell };
+	SDL_Rect dst = { x, y, size, size };
+	SDL_SetTextureBlendMode(t->texture, SDL_BLENDMODE_BLEND);
+	SDL_SetTextureColorMod(t->texture, RGBA_R(rgba), RGBA_G(rgba), RGBA_B(rgba));
+	SDL_SetTextureAlphaMod(t->texture, RGBA_A(rgba));
+	SDL_RenderCopy(renderer, t->texture, &src, &dst);
+}
+
+void nv_tile(int id, int x, int y, int size, uint32_t c1, uint32_t c2, float a)
+{
+	int r = size * 27 / 100;
+	nv_fill_round_vgrad(x, y, size, size, r, nv_alpha(c1, a), nv_alpha(c2, a));
+	int g = size * 60 / 100;
+	nv_icon(id, x + (size - g) / 2, y + (size - g) / 2, g, nv_alpha(0xFFFFFFFF, a));
+}
+
+/* ===================================================================== */
+/*  Controls                                                              */
+/* ===================================================================== */
+
+#define BTN_H   60
+#define BTN_PAD 27
+
+int nv_button_w(const char* label, int icon)
+{
+	return BTN_PAD * 2 + nv_tx_w(label, NV_PX_SMALL, 1) + (icon >= 0 ? 36 : 0);
+}
+
+static int _button(int x, int y, const char* label, int icon, int focused, int danger, float a)
+{
+	int w = nv_button_w(label, icon);
+	uint32_t fg;
+
+	if (focused)
+	{
+		nv_fill_round(x - 5, y - 5, w + 10, BTN_H + 10, 23, nv_alpha(0xFFFFFF40, a));
+		nv_fill_round(x, y, w, BTN_H, 18, nv_alpha(danger ? 0xFF6B7AFF : 0xFFFFFFFF, a));
+		fg = danger ? 0xFFFFFFFF : NV_INK;
+	}
+	else
+	{
+		nv_fill_round(x, y, w, BTN_H, 18, nv_alpha(0xFFFFFF14, a));
+		nv_stroke_round(x, y, w, BTN_H, 18, 2, nv_alpha(0xFFFFFF2E, a));
+		fg = danger ? NV_DANGER_TEXT : NV_TEXT;
 	}
 
-	if (line[0] && lines < max_lines)
-		nv_text(x, y + lines * line_h, line, sw, sh, rgba);
-}
-
-static void _stat_tile(int x, int y, int w, const char* label, const char* value, uint32_t dot, float a)
-{
-	nv_fill_round(x, y, w, 150, 22, nv_alpha(0x0E1320C0, a));
-	nv_stroke_round(x, y, w, 150, 22, 2, nv_alpha(0xFFFFFF10, a));
-	nv_fill_circle(x + 34, y + 44, 8, nv_alpha(dot, a));
-	nv_text(x + 56, y + 22, label, NV_FONT_TINY, nv_alpha(NV_MUTED, a));
-	nv_text_fit(x + 28, y + 72, w - 56, value, NV_FONT_BODY, nv_alpha(NV_TEXT, a));
-}
-
-void nv_draw_dashboard(int sel)
-{
-	static uint32_t stat_ticks = 0;
-	static char s_temp[32] = "--", s_ip[32] = "--", s_space[48] = "--", s_ftp[48] = "Off";
-	static uint32_t c_temp = NV_FAINT, c_ftp = NV_FAINT;
-
-	float t = nv_screen_t();
-	float a = t;
-	int slide = (int)((1.0f - t) * 60);
-
-	// refresh the live tiles twice a second
-	if (SDL_GetTicks() - stat_ticks > 500 || !stat_ticks)
+	int tx = x + BTN_PAD;
+	if (icon >= 0)
 	{
-		int temp = nv_cpu_temp();
-		uint64_t total = 0;
-		int free_mb = nv_free_space_mb("/user", &total);
+		nv_icon(icon, tx, y + (BTN_H - 27) / 2, 27, nv_alpha(fg, a));
+		tx += 36;
+	}
+	nv_tx(tx, y + (BTN_H - 28) / 2, label, NV_PX_SMALL, focused, nv_alpha(fg, a));
+	return w;
+}
 
-		stat_ticks = SDL_GetTicks();
-		if (temp > 0)
-		{
-			snprintf(s_temp, sizeof(s_temp), "%d C", temp);
-			c_temp = (temp >= 80) ? NV_DANGER : (temp >= 70) ? NV_WARN : NV_OK;
-		}
-		else
-			snprintf(s_temp, sizeof(s_temp), "%s", _("N/A"));
+int nv_button(int x, int y, const char* label, int icon, int focused, float a)
+{
+	return _button(x, y, label, icon, focused, 0, a);
+}
 
+int nv_button_danger(int x, int y, const char* label, int icon, int focused, float a)
+{
+	return _button(x, y, label, icon, focused, 1, a);
+}
+
+int nv_tabs(int x, int y, const char* const* names, int n, int sel, int focused, float a)
+{
+	int w = 12;
+	for (int i = 0; i < n; i++)
+		w += nv_tx_w(names[i], NV_PX_SMALL, 1) + 54;
+
+	if (focused)
+		nv_stroke_round(x - 5, y - 5, w + 10, 63 + 10, 23, 3, nv_alpha(0xFFFFFF66, a));
+	nv_fill_round(x, y, w, 63, 18, nv_alpha(0x00000040, a));
+
+	int tx = x + 6;
+	for (int i = 0; i < n; i++)
+	{
+		int tw = nv_tx_w(names[i], NV_PX_SMALL, 1) + 54;
+		if (i == sel)
+			nv_fill_round(tx, y + 6, tw, 51, 14, nv_alpha(0xFFFFFFFF, a));
+		nv_tx(tx + 27, y + 17, names[i], NV_PX_SMALL, 1, nv_alpha(i == sel ? NV_INK : NV_TEXT2, a));
+		tx += tw;
+	}
+	return w;
+}
+
+int nv_badge(int x, int y, const char* s, uint32_t fg, uint32_t bg, float a)
+{
+	int w = nv_tx_w(s, NV_PX_CAPS + 1, 1) + 30;
+	nv_fill_round(x, y, w, 36, 12, nv_alpha(bg, a));
+	nv_tx(x + 15, y + 6, s, NV_PX_CAPS + 1, 1, nv_alpha(fg, a));
+	return w;
+}
+
+void nv_caps(int x, int y, const char* s, float a)
+{
+	nv_tx(x, y, s, NV_PX_CAPS, 1, nv_alpha(NV_FAINT, a));
+}
+
+void nv_hints(int x, int y, const char* s, float a)
+{
+	nv_tx(x, y, s, NV_PX_SMALL, 0, nv_alpha(0xC3C9D8FF, a));
+}
+
+void nv_empty(int cx, int cy, int icon, const char* title, const char* text, float a)
+{
+	nv_fill_circle(cx, cy - 60, 66, nv_alpha(0xFFFFFF12, a));
+	nv_icon(icon, cx - 36, cy - 96, 72, nv_alpha(NV_MUTED, a));
+	nv_tx_c(cx, cy + 30, title, NV_PX_H3, 1, nv_alpha(NV_TEXT, a));
+	if (text)
+		nv_tx_c(cx, cy + 84, text, NV_PX_SMALL, 0, nv_alpha(NV_MUTED, a));
+}
+
+/* ===================================================================== */
+/*  Sections, menu bar and rail                                           */
+/* ===================================================================== */
+
+static const nv_section_t sections[SEC_COUNT] = {
+	{ "Home",     "Pick up where you left off.",                              NVI_HOME,     0x5AA9FFFF, 0x2F5BFFFF },
+	{ "Games",    "Every installed game with its exact version.",             NVI_GAMES,    0xB48CFFFF, 0x6A3CFFFF },
+	{ "Cheats",   "Turn GoldHEN cheats on or off for each game.",             NVI_CHEATS,   0xFFC04DFF, 0xFF7A1AFF },
+	{ "Saves",    "Back up, resign, unlock and patch your saves.",            NVI_SAVES,    0x43E3C8FF, 0x0E9F9AFF },
+	{ "Files",    "Browse the HDD and USB like Finder.",                      NVI_FILES,    0x6CC6FFFF, 0x2D7FF9FF },
+	{ "Library",  "Your own folders of songs and videos.",                    NVI_LIBRARY,  0xFF6FAEFF, 0xFF2D55FF },
+	{ "Share",    "Open your PS4 files from a phone or PC browser, or FTP.",  NVI_SHARE,    0x5BE38FFF, 0x18A957FF },
+	{ "Online",   "Community saves for your games.",                          NVI_ONLINE,   0x8C9BFFFF, 0x4253E6FF },
+	{ "System",   "Temperatures, storage and console info.",                  NVI_SYSTEM,   0x9AA6BCFF, 0x4A5568FF },
+	{ "Trophies", "Back up and manage trophies.",                             NVI_TROPHIES, 0xFFD966FF, 0xE5A000FF },
+	{ "Settings", "Every option in one place.",                               NVI_SETTINGS, 0xC3CAD6FF, 0x6B7280FF },
+};
+
+const nv_section_t* nv_section(int i)
+{
+	return &sections[(i < 0 || i >= SEC_COUNT) ? 0 : i];
+}
+
+int nv_section_for_menu(int id)
+{
+	switch (id)
+	{
+	case MENU_NOVA_GAMES:    return SEC_GAMES;
+	case MENU_HDD_SAVES:
+	case MENU_USB_SAVES:
+	case MENU_USER_BACKUP:
+	case MENU_PS1VMC_SAVES:
+	case MENU_PS2VMC_SAVES:
+	case MENU_DCVMC_SAVES:   return SEC_SAVES;
+	case MENU_NOVA_FILES:    return SEC_FILES;
+	case MENU_NOVA_LIBRARY:
+	case MENU_NOVA_MUSIC:    return SEC_LIBRARY;
+	case MENU_NOVA_SHARE:    return SEC_SHARE;
+	case MENU_ONLINE_DB:     return SEC_ONLINE;
+	case MENU_NOVA_SYSTEM:   return SEC_SYSTEM;
+	case MENU_TROPHIES:      return SEC_TROPHIES;
+	case MENU_SETTINGS:
+	case MENU_CREDITS:       return SEC_SETTINGS;
+	case MENU_PATCHES:
+	case MENU_PATCH_VIEW:
+	case MENU_CODE_OPTIONS:
+	case MENU_SAVE_DETAILS:
+	case MENU_HEX_EDITOR:
+		return (last_menu_id[MENU_PATCHES] == MENU_ONLINE_DB) ? SEC_ONLINE :
+		       (last_menu_id[MENU_PATCHES] == MENU_TROPHIES) ? SEC_TROPHIES :
+		       (last_menu_id[MENU_PATCHES] == MENU_NOVA_GAMES) ? SEC_GAMES : SEC_SAVES;
+	}
+	return SEC_HOME;
+}
+
+void nv_open_section(int i)
+{
+	switch (i)
+	{
+	case SEC_HOME:     nv_set_menu(MENU_MAIN_SCREEN); break;
+	case SEC_GAMES:    nv_games_open(2); break;
+	case SEC_CHEATS:   nv_games_open(0); break;
+	case SEC_SAVES:    nv_set_menu(MENU_HDD_SAVES); break;
+	case SEC_FILES:    nv_set_menu(MENU_NOVA_FILES); break;
+	case SEC_LIBRARY:  nv_set_menu(MENU_NOVA_LIBRARY); break;
+	case SEC_SHARE:    nv_set_menu(MENU_NOVA_SHARE); break;
+	case SEC_ONLINE:   nv_set_menu(MENU_ONLINE_DB); break;
+	case SEC_SYSTEM:   nv_set_menu(MENU_NOVA_SYSTEM); break;
+	case SEC_TROPHIES: nv_set_menu(MENU_TROPHIES); break;
+	case SEC_SETTINGS: nv_set_menu(MENU_SETTINGS); break;
+	}
+}
+
+static int _weekday(int y, int m, int d)
+{
+	static const int t[] = { 0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4 };
+	if (m < 3) y -= 1;
+	return (y + y / 4 - y / 100 + y / 400 + t[(m - 1) % 12] + d) % 7;
+}
+
+void nv_menubar(float a)
+{
+	static uint32_t last = 0;
+	static char s_temp[16] = "", s_ip[32] = "", s_time[32] = "";
+	static const char* days[] = { "Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat" };
+
+	if (!last || SDL_GetTicks() - last > 1000)
+	{
+		TimeTable tt;
+		int t = nv_cpu_temp();
+
+		last = SDL_GetTicks();
+		if (t > 0) snprintf(s_temp, sizeof(s_temp), "%d\xC2\xB0" "C", t);
+		else s_temp[0] = 0;
 		snprintf(s_ip, sizeof(s_ip), "%s", nv_local_ip());
-
-		if (free_mb >= 0)
-			snprintf(s_space, sizeof(s_space), "%.1f GB %s", free_mb / 1024.0, _("free"));
-
-		if (nv_ftp_running())
-		{
-			snprintf(s_ftp, sizeof(s_ftp), "%s :%d", _("On"), nv_ftp_port());
-			c_ftp = NV_OK;
-		}
-		else
-		{
-			snprintf(s_ftp, sizeof(s_ftp), "%s", _("Off"));
-			c_ftp = NV_FAINT;
-		}
+		if (sceRtcGetCurrentClockLocalTime(&tt) == 0 && tt.month >= 1 && tt.month <= 12)
+			snprintf(s_time, sizeof(s_time), "%s %d:%02d", days[_weekday(tt.year, tt.month, tt.day)], tt.hour, tt.minute);
 	}
 
-	DrawBackgroundTexture(0, 0xFF);
+	nv_fill_rect(0, 0, SCREEN_WIDTH, NV_BAR_H, nv_alpha(0x0A0C1659, a));
+	nv_fill_rect(0, NV_BAR_H - 2, SCREEN_WIDTH, 2, nv_alpha(0xFFFFFF0F, a));
 
-	/* ---- sidebar ---- */
-	int sx = 48 - slide, sy = 48, sw = 520, sh = SCREEN_HEIGHT - 96;
-	nv_panel(sx, sy, sw, sh, a);
+	if (menu_textures[logo_png_index].texture)
+		DrawTexture(&menu_textures[logo_png_index], 34, 11, 0, 38, 38, nv_alpha(0xFFFFFFFF, a));
+	nv_tx(84, 16, "Nova Vault", NV_PX_SMALL, 1, nv_alpha(NV_TEXT, a));
 
-	DrawTexture(&menu_textures[logo_png_index], sx + 30, sy + 30, 0, 92, 90, nv_alpha(0xFFFFFFFF, a));
-	nv_text(sx + 140, sy + 34, APP_NAME, NV_FONT_TITLE, nv_alpha(NV_TEXT, a));
-	nv_text(sx + 142, sy + 94, APP_TAGLINE, NV_FONT_TINY, nv_alpha(NV_MUTED, a));
+	int x = SCREEN_WIDTH - 36;
+	x -= nv_tx_w(s_time, NV_PX_TINY + 1, 1);
+	nv_tx(x, 17, s_time, NV_PX_TINY + 1, 1, nv_alpha(NV_TEXT, a));
 
-	int list_y = sy + 160, row_h = 66;
-	nv_highlight(0, sx + 18, list_y + sel * row_h, sw - 36, row_h - 8, a);
+	x -= 30 + nv_tx_w(s_ip, NV_PX_TINY + 1, 0);
+	nv_tx(x, 17, s_ip, NV_PX_TINY + 1, 0, nv_alpha(NV_TEXT2, a));
+	nv_icon(NVI_SHARE, x - 30, 18, 22, nv_alpha(NV_TEXT2, a));
+	x -= 30;
 
-	for (int i = 0; i < DASH_COUNT; i++)
+	if (s_temp[0])
 	{
-		int ry = list_y + i * row_h;
-		int on = (i == sel);
-		nv_fill_round(sx + 34, ry + 9, 40, 40, 11, nv_alpha(dash_items[i].tint, a));
-		nv_text_center(sx + 54, ry + 11, dash_items[i].glyph, NV_FONT_TINY, nv_alpha(0xFFFFFFFF, a));
-		nv_text(sx + 94, ry + 6, _(dash_items[i].name), NV_FONT_BODY, nv_alpha(on ? 0xFFFFFFFF : 0xC9D2E4FF, a));
+		x -= 30 + nv_tx_w(s_temp, NV_PX_TINY + 1, 0);
+		nv_tx(x, 17, s_temp, NV_PX_TINY + 1, 0, nv_alpha(NV_TEXT2, a));
+		nv_icon(NVI_THERMO, x - 28, 18, 22, nv_alpha(NV_TEXT2, a));
+		x -= 28;
 	}
 
-	/* ---- right side ---- */
-	int rx = 616 + slide / 2, rw = SCREEN_WIDTH - rx - 48;
+	if (nv_music_active())
+	{
+		x -= 36;
+		nv_icon(nv_music_paused() ? NVI_PAUSE : NVI_MUSIC, x, 18, 22, nv_alpha(0xFF9ACBFF, a));
+	}
+	if (nv_ftp_running() || nv_web_running())
+	{
+		x -= 40;
+		nv_fill_circle(x + 9, 30, 6, nv_alpha(NV_OK, a));
+	}
+}
 
-	nv_text(rx, 60, _("Welcome back"), NV_FONT_HERO, nv_alpha(NV_TEXT, a));
-	nv_text(rx + 2, 142, _("Pick a section on the left. Nothing risky happens without asking you first."), NV_FONT_SMALL, nv_alpha(NV_MUTED, a));
+void nv_rail(int active, float a)
+{
+	nv_glass(NV_MARGIN, NV_TOP, NV_RAIL_W, NV_BOTTOM - NV_TOP, NV_RADIUS, a);
 
-	// selected section card
-	int cy = 220, ch = 380;
-	nv_panel(rx, cy, rw, ch, a);
-	nv_fill_round(rx + 40, cy + 40, 150, 150, 38, nv_alpha(dash_items[sel].tint, a));
-	nv_text_center(rx + 115, cy + 82, dash_items[sel].glyph, NV_FONT_TITLE, nv_alpha(0xFFFFFFFF, a));
-	nv_text(rx + 230, cy + 44, _(dash_items[sel].name), NV_FONT_HERO, nv_alpha(NV_TEXT, a));
-	_draw_wrapped(rx + 232, cy + 136, rw - 290, _(dash_items[sel].desc), NV_FONT_SMALL, nv_alpha(0xC9D2E4FF, a), 52, 4);
+	int y = NV_TOP + 18;
+	for (int i = 0; i < SEC_COUNT; i++)
+	{
+		const nv_section_t* s = &sections[i];
+		int x = NV_MARGIN + (NV_RAIL_W - 60) / 2;
 
-	int bx = rx + 232, by = cy + ch - 96;
-	nv_fill_round_vgrad(bx, by, 300, 64, 18, nv_alpha(0x3A78F0FF, a), nv_alpha(0x2B5CCCFF, a));
-	nv_text_center(bx + 150, by + 8, "\x10 " "Open", NV_FONT_BODY, nv_alpha(0xFFFFFFFF, a));
+		if (i == active)
+			nv_stroke_round(x - 5, y - 5, 70, 70, 21, 4, nv_alpha(0xFFFFFFD9, a));
+		nv_tile(s->icon, x, y, 60, s->c1, s->c2, a * (i == active ? 1.0f : 0.72f));
+		y += 74;
+	}
+}
 
-	// live tiles
-	int ty = cy + ch + 40, tw = (rw - 3 * 28) / 4;
-	_stat_tile(rx,                  ty, tw, _("Temperature"), s_temp, c_temp, a);
-	_stat_tile(rx + (tw + 28),      ty, tw, _("PS4 IP address"), s_ip, NV_ACCENT, a);
-	_stat_tile(rx + (tw + 28) * 2,  ty, tw, _("Internal storage"), s_space, NV_VIOLET, a);
-	_stat_tile(rx + (tw + 28) * 3,  ty, tw, _("FTP server"), s_ftp, c_ftp, a);
+void nv_shell(int active)
+{
+	float a = nv_screen_t();
+	nv_wallpaper();
+	nv_menubar(1.0f);
+	nv_rail(active, 1.0f);
+	(void) a;
+}
 
-	// music keeps playing in the background: mini player
-	int music = nv_draw_mini_player(rx, ty + 180, rw, a);
+/* ===================================================================== */
+/*  Context menu                                                          */
+/* ===================================================================== */
 
-	// footer
-	nv_text(rx, SCREEN_HEIGHT - 118, music ? "\x10 Open    \x11 Now playing    OPTIONS Pause    \x13 Exit"
-		: "\x10 Open    \x13 Exit    Up/Down Move", NV_FONT_SMALL, nv_alpha(NV_MUTED, a));
-	nv_text_right(SCREEN_WIDTH - 60, SCREEN_HEIGHT - 118, "v" APOLLO_VERSION, NV_FONT_SMALL, nv_alpha(NV_FAINT, a));
+void nv_menu_open(nv_menu_t* m, const char* title)
+{
+	memset(m, 0, sizeof(*m));
+	snprintf(m->title, sizeof(m->title), "%s", title ? title : "");
+	m->open = 1;
+	m->t = apollo_config.doAni ? 0.0f : 1.0f;
+}
+
+void nv_menu_add(nv_menu_t* m, int id, int icon, const char* label, int danger)
+{
+	if (m->count >= 24) return;
+	m->ids[m->count] = id;
+	m->icons[m->count] = icon;
+	m->danger[m->count] = danger;
+	snprintf(m->labels[m->count], sizeof(m->labels[0]), "%s", label);
+	m->count++;
+}
+
+int nv_menu_input(nv_menu_t* m)
+{
+	if (!m->open) return -1;
+
+	if (orbisPadGetButtonHold(ORBIS_PAD_BUTTON_UP))
+		m->sel = (m->sel + m->count - 1) % m->count;
+	else if (orbisPadGetButtonHold(ORBIS_PAD_BUTTON_DOWN))
+		m->sel = (m->sel + 1) % m->count;
+	else if (orbisPadGetButtonPressed(ORBIS_PAD_BUTTON_CIRCLE) || orbisPadGetButtonPressed(ORBIS_PAD_BUTTON_TRIANGLE))
+	{
+		m->open = 0;
+		return -2;
+	}
+	else if (orbisPadGetButtonPressed(ORBIS_PAD_BUTTON_CROSS) && m->count)
+	{
+		m->open = 0;
+		return m->ids[m->sel];
+	}
+	return -1;
+}
+
+void nv_menu_draw(nv_menu_t* m, int x, int y)
+{
+	if (!m->open) return;
+
+	m->t = nv_spring(m->t * 100, 100, 26) / 100.0f;
+	float a = m->t;
+	int row = 60, w = 540;
+	int h = 78 + m->count * row + 18;
+
+	if (y + h > NV_BOTTOM) y = NV_BOTTOM - h;
+	if (y < NV_TOP) y = NV_TOP;
+	if (x + w > NV_MAIN_R) x = NV_MAIN_R - w;
+	y += (int)((1 - a) * 18);
+
+	nv_fill_rect(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, nv_alpha(0x00000059, a));
+	nv_shadow(x, y, w, h, 24, a);
+	nv_fill_round(x, y, w, h, 24, nv_alpha(0x23283EF5, a));
+	nv_stroke_round(x, y, w, h, 24, 2, nv_alpha(0xFFFFFF24, a));
+	nv_tx_fit(x + 30, y + 24, w - 60, m->title, NV_PX_TINY, 1, nv_alpha(NV_FAINT, a));
+
+	int ry = y + 72;
+	nv_row_sel(30, x + 12, ry + m->sel * row, w - 24, row - 6, 14, a);
+	for (int i = 0; i < m->count; i++)
+	{
+		uint32_t c = m->danger[i] ? NV_DANGER_TEXT : NV_TEXT;
+		if (m->icons[i] >= 0)
+			nv_icon(m->icons[i], x + 30, ry + i * row + 14, 27, nv_alpha(c, a));
+		nv_tx(x + 78, ry + i * row + 13, m->labels[i], NV_PX_BODY - 1, i == m->sel, nv_alpha(c, a));
+	}
+}
+
+/* blocking picker sheet (used from actions that run outside a screen) */
+int nv_pick(const char* title, const char* const* items, int n, int sel)
+{
+	nv_menu_t m;
+	int picked = -1;
+
+	nv_menu_open(&m, title);
+	for (int i = 0; i < n; i++)
+		nv_menu_add(&m, i, -1, items[i], 0);
+	m.sel = (sel >= 0 && sel < n) ? sel : 0;
+	nv_row_sel_snap(30);
+
+	while (m.open)
+	{
+		SDL_SetRenderDrawColor(renderer, 0, 0, 0, 0xFF);
+		SDL_RenderClear(renderer);
+		nv_frame_begin();
+		orbisPadUpdate();
+
+		int r = nv_menu_input(&m);
+		if (r >= 0) picked = r;
+
+		nv_wallpaper();
+		nv_menubar(1.0f);
+		nv_menu_draw(&m, (SCREEN_WIDTH - 540) / 2, 300);
+		SDL_RenderPresent(renderer);
+	}
+
+	return picked;
 }

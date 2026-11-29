@@ -1,7 +1,7 @@
 #ifndef SETTINGS_H_GUARD
 #define SETTINGS_H_GUARD
 
-#define APOLLO_VERSION          "1.0.0"     //Nova Vault version (about menu)
+#define APOLLO_VERSION          "2.0.0"     //Nova Vault version (about menu)
 #define APOLLO_PLATFORM         "PS4"       //Apollo platform
 
 #define MENU_TITLE_OFF          45          //Offset of menu title text from menu mini icon
@@ -24,9 +24,10 @@ typedef struct
     const char * name;
     const char * * options;
     enum app_option_type type;
-    uint8_t spacer;
+    uint8_t spacer;             /* Nova: category number (1..) on the first option of a category */
     uint8_t * value;
     void(*callback)(int);
+    const char * help;          /* Nova: one line under the option name */
 } menu_option_t;
 
 typedef struct

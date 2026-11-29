@@ -110,6 +110,20 @@ static void _fan_load_cfg(void)
 		fan_mode = 0;
 }
 
+int nv_fan_supported(void)
+{
+	static int tested = -1;
+
+	if (tested < 0)
+	{
+		int fd = open("/dev/icc_fan", O_RDONLY, 0);
+		tested = (fd >= 0);
+		if (fd >= 0) close(fd);
+		LOG("Fan control %s", tested ? "available" : "not available");
+	}
+	return tested;
+}
+
 static int _fan_write(int celsius)
 {
 	uint8_t data[0x20];

@@ -28,13 +28,12 @@ enum menu_screen_ids
 	MENU_PS1VMC_SAVES,		/* 13 - PS1 VMC Menu */	
 	MENU_PS2VMC_SAVES,		/* 14 - PS2 VMC Menu */
 	MENU_DCVMC_SAVES,		/* 15 - DC VMU Menu */
-	MENU_NOVA_GAMES,		/* 16 - Nova: installed games */
-	MENU_NOVA_GAME,			/* 17 - Nova: cheats & saves of one game */
-	MENU_NOVA_FILES,		/* 18 - Nova: file explorer */
-	MENU_NOVA_NETWORK,		/* 19 - Nova: FTP server / client */
-	MENU_NOVA_STREAM,		/* 20 - Nova: streaming guides */
-	MENU_NOVA_SYSTEM,		/* 21 - Nova: temperatures & fan */
-	MENU_NOVA_MUSIC,		/* 22 - Nova: now playing */
+	MENU_NOVA_GAMES,		/* 16 - Nova: games & cheats */
+	MENU_NOVA_FILES,		/* 17 - Nova: file explorer */
+	MENU_NOVA_LIBRARY,		/* 18 - Nova: music & video folders */
+	MENU_NOVA_MUSIC,		/* 19 - Nova: now playing */
+	MENU_NOVA_SHARE,		/* 20 - Nova: browser, FTP, remote play */
+	MENU_NOVA_SYSTEM,		/* 21 - Nova: temperatures, storage, fan */
 	TOTAL_MENU_IDS
 };
 
@@ -122,6 +121,9 @@ enum texture_index
 	header_dot_png_index,
 	header_line_png_index,
 	cheat_png_index,
+	nv_glyphs64_index,
+	nv_glyphs128_index,
+	nv_gameicon_index,
 
 	TOTAL_MENU_TEXTURES
 };
