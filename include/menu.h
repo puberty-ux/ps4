@@ -28,6 +28,12 @@ enum menu_screen_ids
 	MENU_PS1VMC_SAVES,		/* 13 - PS1 VMC Menu */	
 	MENU_PS2VMC_SAVES,		/* 14 - PS2 VMC Menu */
 	MENU_DCVMC_SAVES,		/* 15 - DC VMU Menu */
+	MENU_NOVA_GAMES,		/* 16 - Nova: installed games */
+	MENU_NOVA_GAME,			/* 17 - Nova: cheats & saves of one game */
+	MENU_NOVA_FILES,		/* 18 - Nova: file explorer */
+	MENU_NOVA_NETWORK,		/* 19 - Nova: FTP server / client */
+	MENU_NOVA_STREAM,		/* 20 - Nova: streaming guides */
+	MENU_NOVA_SYSTEM,		/* 21 - Nova: temperatures & fan */
 	TOTAL_MENU_IDS
 };
 
@@ -133,7 +139,7 @@ enum texture_index
 
 #define APP_FONT_COLOR						0xFFFFFF00
 #define APP_FONT_TAG_COLOR					0xFFFFFF00
-#define APP_FONT_MENU_COLOR					0x00000000
+#define APP_FONT_MENU_COLOR					0xE8EEF800
 #define APP_FONT_TITLE_COLOR				0xFFFFFF00
 #define APP_FONT_SIZE_TITLE					84, 72
 #define APP_FONT_SIZE_SUBTITLE				68, 60

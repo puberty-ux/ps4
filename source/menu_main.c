@@ -14,6 +14,7 @@
 #include "mcio.h"
 #include "ps1card.h"
 #include "dccard.h"
+#include "nova.h"
 
 extern save_list_t hdd_saves;
 extern save_list_t usb_saves;
@@ -386,7 +387,7 @@ static void SetMenu(int id)
 
 		case MENU_PATCHES: //Cheat Selection Menu
 			//if entering from game list, don't keep index, otherwise keep
-			if (menu_id == MENU_USB_SAVES || menu_id == MENU_HDD_SAVES || menu_id == MENU_ONLINE_DB || menu_id == MENU_USER_BACKUP ||
+			if (menu_id == MENU_USB_SAVES || menu_id == MENU_HDD_SAVES || menu_id == MENU_ONLINE_DB || menu_id == MENU_USER_BACKUP || menu_id == MENU_NOVA_GAME ||
 				menu_id == MENU_TROPHIES || menu_id == MENU_PS1VMC_SAVES || menu_id == MENU_PS2VMC_SAVES || menu_id == MENU_DCVMC_SAVES)
 				menu_old_sel[MENU_PATCHES] = 0;
 
@@ -453,6 +454,15 @@ static void SetMenu(int id)
 
 			if (apollo_config.doAni)
 				Draw_HexEditor_Ani(&hex_data);
+			break;
+
+		case MENU_NOVA_GAMES:
+		case MENU_NOVA_GAME:
+		case MENU_NOVA_FILES:
+		case MENU_NOVA_NETWORK:
+		case MENU_NOVA_STREAM:
+		case MENU_NOVA_SYSTEM:
+			nv_enter_menu(id);
 			break;
 	}
 	
@@ -640,15 +650,15 @@ static void doSaveMenu(save_list_t * save_list)
 static void doMainMenu(void)
 {
 	// Check the pads.
-	if(orbisPadGetButtonHold(ORBIS_PAD_BUTTON_LEFT))
-		move_selection_back(MENU_CREDITS, 1);
+	if(orbisPadGetButtonHold(ORBIS_PAD_BUTTON_UP))
+		move_selection_back(nv_dashboard_count(), 1);
 
-	else if(orbisPadGetButtonHold(ORBIS_PAD_BUTTON_RIGHT))
-		move_selection_fwd(MENU_CREDITS, 1);
+	else if(orbisPadGetButtonHold(ORBIS_PAD_BUTTON_DOWN))
+		move_selection_fwd(nv_dashboard_count(), 1);
 
 	else if (orbisPadGetButtonPressed(ORBIS_PAD_BUTTON_CROSS))
 	{
-		SetMenu(menu_sel+1);
+		SetMenu(nv_dashboard_target(menu_sel));
 		drawScene();
 		return;
 	}
@@ -657,6 +667,12 @@ static void doMainMenu(void)
 		close_app = 1;
 	
 	Draw_MainMenu();
+}
+
+/* lets the Nova screens (menu_nova.c) switch menus */
+void nv_set_menu(int id)
+{
+	SetMenu(id);
 }
 
 static void doAboutMenu(void)
@@ -1147,6 +1163,30 @@ void drawScene(void)
 
 		case MENU_DCVMC_SAVES: //DC VMU Menu
 			doSaveMenu(&vmu_saves);
+			break;
+
+		case MENU_NOVA_GAMES:
+			nv_menu_games();
+			break;
+
+		case MENU_NOVA_GAME:
+			nv_menu_game_detail();
+			break;
+
+		case MENU_NOVA_FILES:
+			nv_menu_files();
+			break;
+
+		case MENU_NOVA_NETWORK:
+			nv_menu_network();
+			break;
+
+		case MENU_NOVA_STREAM:
+			nv_menu_stream();
+			break;
+
+		case MENU_NOVA_SYSTEM:
+			nv_menu_system();
 			break;
 	}
 }

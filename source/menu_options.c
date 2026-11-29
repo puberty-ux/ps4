@@ -5,6 +5,7 @@
 
 #include "saves.h"
 #include "menu.h"
+#include "nova.h"
 #include "menu_gui.h"
 #include "libfont.h"
 #include "orbisPad.h"
@@ -25,8 +26,7 @@ static void _draw_OptionsMenu(u8 alpha)
 		switch (menu_options[ind].type)
 		{
 			case APP_OPTION_BOOL:
-				c = (*menu_options[ind].value == 1) ? opt_on_png_index : opt_off_png_index;
-				DrawTexture(&menu_textures[c], OPTION_ITEM_OFF - 29, y_off, 0, menu_textures[c].width, menu_textures[c].height, 0xFFFFFF00 | alpha);
+				nv_toggle(OPTION_ITEM_OFF - 50, y_off, (*menu_options[ind].value == 1), alpha / 255.0f);
 				break;
 
 			case APP_OPTION_CALL:
@@ -51,8 +51,7 @@ static void _draw_OptionsMenu(u8 alpha)
         
         if (menu_sel == ind)
         {
-            DrawTexture(&menu_textures[mark_line_png_index], 0, y_off, 0, SCREEN_WIDTH, menu_textures[mark_line_png_index].height * 2, 0xFFFFFF00 | alpha);
-            DrawTextureCenteredX(&menu_textures[mark_arrow_png_index], MENU_ICON_OFF + MENU_TITLE_OFF, y_off, 0, (2 * APP_LINE_OFFSET) / 3, APP_LINE_OFFSET + 2, 0xFFFFFF00 | alpha);
+            nv_select_bar(4, MENU_ICON_OFF + MENU_TITLE_OFF + 10, y_off, SCREEN_WIDTH - (MENU_ICON_OFF + MENU_TITLE_OFF) - 150, APP_LINE_OFFSET, alpha);
         }
     }
 }

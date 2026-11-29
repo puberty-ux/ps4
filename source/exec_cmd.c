@@ -213,6 +213,60 @@ static int _update_save_details(const char* sys_path, const save_entry_t* save)
 	return 1;
 }
 
+/*
+ * Nova: copy the current (decrypted) HDD save to USB before it gets replaced.
+ * The copy uses Apollo's USB layout, so it shows up in "USB Saves" and can be
+ * restored from there. Falls back to the internal Fake USB without a drive.
+ */
+static int _nv_backup_hdd_save(const char* title_id, const char* dir_name, char* out_path, size_t out_size)
+{
+	save_entry_t save;
+	char mount[ORBIS_SAVE_DATA_DIRNAME_DATA_MAXSIZE];
+	char src[256], base[256];
+	struct tm t = get_local_time();
+	int ret;
+
+	memset(&save, 0, sizeof(save));
+	save.title_id = (char*) title_id;
+	save.dir_name = (char*) dir_name;
+
+	snprintf(base, sizeof(base), "%s" PS4_SAVES_PATH_USB, (dir_exists(USB0_PATH) == SUCCESS) ? USB0_PATH :
+		(dir_exists(USB1_PATH) == SUCCESS) ? USB1_PATH : FAKE_USB_PATH);
+	snprintf(out_path, out_size, "%s%08x_%s_%s_backup-%d%02d%02d-%02d%02d%02d/", base, apollo_config.user_id, title_id, dir_name,
+		t.tm_year + 1900, t.tm_mon + 1, t.tm_mday, t.tm_hour, t.tm_min, t.tm_sec);
+
+	if (mkdirs(out_path) != SUCCESS)
+		return 0;
+
+	if (!orbis_SaveMount(&save, ORBIS_SAVE_DATA_MOUNT_MODE_RDONLY, mount))
+		return 0;
+
+	init_loading_screen(_("Backing up your current save..."));
+	snprintf(src, sizeof(src), APOLLO_SANDBOX_PATH, mount);
+	ret = copy_directory(src, src, out_path);
+	stop_loading_screen();
+	orbis_SaveUmount(mount);
+
+	LOG("Nova backup %s -> %s (%d)", src, out_path, ret);
+	return (ret == SUCCESS);
+}
+
+/* ask before an overwrite; returns 1 to go ahead */
+static int _nv_confirm_replace(const char* title_id, const char* dir_name)
+{
+	char backup[256];
+
+	if (_nv_backup_hdd_save(title_id, dir_name, backup, sizeof(backup)))
+		return show_dialog(DIALOG_TYPE_YESNO, "%s\n%s/%s\n\n%s\n%s\n\n%s",
+			_("You already have this save:"), title_id, dir_name,
+			_("A backup was saved to:"), backup,
+			_("Replace your save with the downloaded one?"));
+
+	return show_dialog(DIALOG_TYPE_YESNO, "%s\n%s/%s\n\n%s",
+		_("Couldn't back up your current save."), title_id, dir_name,
+		_("Replace it anyway? Your progress in it will be lost."));
+}
+
 static void downloadSaveHDD(const save_entry_t* entry, const char* file)
 {
 	save_entry_t save;
@@ -250,7 +304,7 @@ static void downloadSaveHDD(const save_entry_t* entry, const char* file)
 	snprintf(path, sizeof(path), SAVES_PATH_HDD "%s/%s.bin", apollo_config.user_id, save.title_id, save.dir_name);
 	if (file_exists(path) == SUCCESS)
 	{
-		if (!show_dialog(DIALOG_TYPE_YESNO, "%s\n%s/%s\n\n%s", _("Save game already exists:"), save.title_id, save.dir_name, _("Overwrite?")))
+		if (!_nv_confirm_replace(save.title_id, save.dir_name))
 			return;
 
 		if (!orbis_SaveMount(&save, ORBIS_SAVE_DATA_MOUNT_MODE_RDWR, mount))
@@ -313,6 +367,119 @@ static int _copy_save_hdd(const save_entry_t* save)
 	orbis_SaveUmount(mount);
 
 	return (ret == SUCCESS);
+}
+
+/* find "<folder>/sce_sys/param.sfo" up to two levels below root */
+static int _nv_find_save_root(const char* root, char* out, size_t size, int depth)
+{
+	char path[512];
+	struct dirent* d;
+	DIR* dir;
+
+	snprintf(path, sizeof(path), "%ssce_sys/param.sfo", root);
+	if (file_exists(path) == SUCCESS)
+	{
+		snprintf(out, size, "%s", root);
+		return 1;
+	}
+
+	if (depth <= 0 || (dir = opendir(root)) == NULL)
+		return 0;
+
+	while ((d = readdir(dir)) != NULL)
+	{
+		if (d->d_name[0] == '.' || d->d_type != DT_DIR)
+			continue;
+
+		snprintf(path, sizeof(path), "%s%s/", root, d->d_name);
+		if (_nv_find_save_root(path, out, size, depth - 1))
+		{
+			closedir(dir);
+			return 1;
+		}
+	}
+
+	closedir(dir);
+	return 0;
+}
+
+/*
+ * Nova: install a community save from the online database on this PS4.
+ * download -> unzip -> back up the current save -> ask -> copy + resign
+ */
+static void installOnlineSaveHDD(const save_entry_t* entry, const char* file)
+{
+	save_entry_t save;
+	char root[256], path[300];
+	char titleid[0x10], dirname[0x30];
+	sfo_context_t* sfo;
+	int ok;
+
+	if (!http_download(entry->path, file, APOLLO_LOCAL_CACHE "tmpsave.zip", 1))
+	{
+		show_message("%s\n%s%s", _("Error downloading save game from:"), entry->path, file);
+		return;
+	}
+
+	clean_directory(APOLLO_LOCAL_CACHE "nova_dl/", "");
+	mkdirs(APOLLO_LOCAL_CACHE "nova_dl/");
+	init_loading_screen(_("Unpacking save..."));
+	ok = extract_zip(APOLLO_LOCAL_CACHE "tmpsave.zip", APOLLO_LOCAL_CACHE "nova_dl/");
+	stop_loading_screen();
+	unlink_secure(APOLLO_LOCAL_CACHE "tmpsave.zip");
+
+	if (!ok || !_nv_find_save_root(APOLLO_LOCAL_CACHE "nova_dl/", root, sizeof(root), 2))
+	{
+		show_message(_("This download doesn't contain a PS4 save folder."));
+		return;
+	}
+
+	snprintf(path, sizeof(path), "%ssce_sys/param.sfo", root);
+	sfo = sfo_alloc();
+	if (sfo_read(sfo, path) < 0)
+	{
+		sfo_free(sfo);
+		show_message(_("Error reading the save details!"));
+		return;
+	}
+
+	memset(&save, 0, sizeof(save_entry_t));
+	snprintf(titleid, sizeof(titleid), "%s", (char*) sfo_get_param_value(sfo, "TITLE_ID"));
+	snprintf(dirname, sizeof(dirname), "%s", (char*) sfo_get_param_value(sfo, "SAVEDATA_DIRECTORY"));
+	save.blocks = *((uint32_t*) sfo_get_param_value(sfo, "SAVEDATA_BLOCKS"));
+	sfo_free(sfo);
+
+	save.title_id = titleid;
+	save.dir_name = dirname;
+	save.path = root;
+	save.name = entry->name;
+	save.flags = SAVE_FLAG_PS4;
+
+	if (strcmp(titleid, entry->title_id) != 0 &&
+		!show_dialog(DIALOG_TYPE_YESNO, "%s %s, %s %s.\n\n%s", _("This save is for"), titleid, _("not"), entry->title_id,
+			_("Some games share saves between regions. Install anyway?")))
+		return;
+
+	snprintf(path, sizeof(path), SAVES_PATH_HDD "%s/%s.bin", apollo_config.user_id, titleid, dirname);
+	if (file_exists(path) == SUCCESS)
+	{
+		if (!_nv_confirm_replace(titleid, dirname))
+			return;
+	}
+	else if (!show_dialog(DIALOG_TYPE_YESNO, "%s\n%s/%s\n\n%s", _("Install this save on your PS4?"), titleid, dirname,
+		_("The game version of shared saves isn't known. If the game says the save is corrupted, update the game and try again.")))
+		return;
+
+	init_loading_screen(_("Installing and resigning save..."));
+	ok = _copy_save_hdd(&save);
+	stop_loading_screen();
+	clean_directory(APOLLO_LOCAL_CACHE "nova_dl/", "");
+
+	if (ok)
+		show_message("%s\n%s/%s\n\n%s", _("Save installed and resigned for your account:"), titleid, dirname,
+			_("Stay offline (no PSN) while you play with a shared save."));
+	else
+		show_message("%s\n%s/%s", _("Error! Can't install save game:"), titleid, dirname);
 }
 
 static int _copy_save_pfs(const save_entry_t* save)
@@ -1992,7 +2159,10 @@ void execCodeCommand(code_entry_t* code, const char* codecmd)
 			break;
 
 		case CMD_DOWNLOAD_HDD:
-			downloadSaveHDD(selected_entry, code->file);
+			if (apollo_config.online_opt)
+				downloadSaveHDD(selected_entry, code->file);   // FTP backups: Apollo's own export format
+			else
+				installOnlineSaveHDD(selected_entry, code->file);
 			code->activated = 0;
 			break;
 

@@ -1505,8 +1505,22 @@ int ReadOnlineSaves(save_entry_t * game)
 
 		_createOptions(item, _("Download to USB"), CMD_DOWNLOAD_USB);
 		optval = malloc(sizeof(option_value_t));
-		asprintf(&optval->name, "%s", _("Download to HDD"));
-		asprintf(&optval->value, "%c%c", (apollo_config.online_opt && game->flags & SAVE_FLAG_PS4) ? CMD_DOWNLOAD_HDD : CMD_DOWNLOAD_USB, STORAGE_HDD);
+		if (game->flags & SAVE_FLAG_PS4)
+		{
+			// Nova: install straight into the PS4 save, backing up the current one first
+			asprintf(&optval->name, "%s", _("Install on this PS4 (backup first)"));
+			asprintf(&optval->value, "%c%c", CMD_DOWNLOAD_HDD, STORAGE_HDD);
+			list_append(item->options[0].opts, optval);
+
+			optval = malloc(sizeof(option_value_t));
+			asprintf(&optval->name, "%s", _("Download to internal Fake USB"));
+			asprintf(&optval->value, "%c%c", CMD_DOWNLOAD_USB, STORAGE_HDD);
+		}
+		else
+		{
+			asprintf(&optval->name, "%s", _("Download to HDD"));
+			asprintf(&optval->value, "%c%c", CMD_DOWNLOAD_USB, STORAGE_HDD);
+		}
 		list_append(item->options[0].opts, optval);
 		list_append(game->codes, item);
 

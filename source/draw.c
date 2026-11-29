@@ -10,11 +10,11 @@
 #include "types.h"
 #include "libfont.h"
 #include "menu.h"
+#include "nova.h"
 
 #include <dbglogger.h>
 #define LOG dbglogger_log
 
-#define JAR_COLUMNS 7
 
 
 int LoadMenuTexture(const char* path, int idx)
@@ -90,21 +90,21 @@ void _drawListBackground(int off, int icon)
 		case cat_opt_png_index:
 		case cat_bup_png_index:
 		case cat_warning_png_index:
-			DrawTexture(&menu_textures[help_png_index], help_png_x, help_png_y, 0, help_png_w, help_png_h, 0xFFFFFF00 | 0xFF);
+			nv_panel(help_png_x, help_png_y - 20, help_png_w, help_png_h + 20, 1.0f);
 			break;
 
 		case cat_sav_png_index:
-			DrawTexture(&menu_textures[help_png_index], help_png_x, help_png_y, 0, help_png_w, help_png_h, 0xFFFFFF00 | 0xFF);
+			nv_panel(help_png_x, help_png_y - 20, help_png_w, help_png_h + 20, 1.0f);
 
 			if (menu_textures[icon_png_file_index].size)
 			{
-				DrawTexture(&menu_textures[help_png_index], SCREEN_WIDTH - 404, help_png_y + 4, 0, menu_textures[icon_png_file_index].width + 8, menu_textures[icon_png_file_index].height + 8, 0xFFFFFF00 | 0xFF);
+				nv_fill_round(SCREEN_WIDTH - 412, help_png_y - 4, menu_textures[icon_png_file_index].width + 24, menu_textures[icon_png_file_index].height + 24, 22, 0x0B101BE0);
 				DrawTexture(&menu_textures[icon_png_file_index], SCREEN_WIDTH - 400, help_png_y + 8, 0, menu_textures[icon_png_file_index].width, menu_textures[icon_png_file_index].height, 0xFFFFFF00 | 0xFF);
 			}
 			break;
 
 		case cat_cheats_png_index:
-			DrawTexture(&menu_textures[help_png_index], off + MENU_ICON_OFF, help_png_y, 0, (SCREEN_WIDTH - 75) - off - MENU_ICON_OFF, help_png_h, 0xFFFFFF00 | 0xFF);
+			nv_panel(off + MENU_ICON_OFF, help_png_y - 20, (SCREEN_WIDTH - 75) - off - MENU_ICON_OFF, help_png_h + 20, 1.0f);
 			break;
 
 		case cat_about_png_index:
@@ -264,68 +264,6 @@ void DrawTextureRotated(png_texture* tex, int x, int y, int z, int w, int h, u32
 	SDL_RenderCopyEx(renderer, tex->texture, NULL, &dest, angle, NULL, SDL_FLIP_NONE);
 }
 
-static void drawJar(uint8_t idx, int pos_x, int pos_y, const char* text, uint8_t alpha)
-{
-	uint8_t active = (menu_sel + jar_trophy_png_index == idx);
-	DrawTexture(&menu_textures[idx], pos_x, pos_y, 0, menu_textures[idx].width, menu_textures[idx].height, 0xffffff00 | alpha);
-
-	//Selected
-	if (active)
-		DrawTexture(&menu_textures[idx + JAR_COLUMNS], pos_x, pos_y, 0, menu_textures[idx + JAR_COLUMNS].width, menu_textures[idx + JAR_COLUMNS].height, 0xffffff00 | alpha);
-
-	SetFontColor(APP_FONT_MENU_COLOR | (alpha == 0xFF ? (active ? 0xFF : 0x20) : alpha), 0);
-	DrawStringMono(pos_x + (menu_textures[idx].width / 2), pos_y - 50, text);
-}
-
-static void _drawColumn(uint8_t idx, int pos_x, int pos_y, uint8_t alpha)
-{
-	DrawTexture(&menu_textures[idx], pos_x, pos_y, 0, menu_textures[idx].width, menu_textures[idx].height, 0xffffff00 | alpha);
-}
-
-static void drawColumns(uint8_t alpha)
-{
-//	DrawTexture(&menu_textures[bg_water_png_index], bg_water_png_x - apollo_config.marginH, apollo_config.marginV + bg_water_png_y, 0, bg_water_png_w + (apollo_config.marginH * 2), bg_water_png_h, 0xffffff00 | 0xFF);
-
-	//Columns
-	_drawColumn(column_1_png_index, column_1_png_x, column_1_png_y, alpha);
-	_drawColumn(column_2_png_index, column_2_png_x, column_2_png_y, alpha);
-	_drawColumn(column_3_png_index, column_3_png_x, column_3_png_y, alpha);
-	_drawColumn(column_4_png_index, column_4_png_x, column_4_png_y, alpha);
-	_drawColumn(column_5_png_index, column_5_png_x, column_5_png_y, alpha);
-	_drawColumn(column_6_png_index, column_6_png_x, column_6_png_y, alpha);
-	_drawColumn(column_7_png_index, column_7_png_x, column_7_png_y, alpha);
-}
-
-static void drawJars(uint8_t alpha)
-{
-	SetFontAlign(FONT_ALIGN_CENTER);
-	SetFontSize(APP_FONT_SIZE_JARS);
-	SetCurrentFont(font_adonais_regular);
-
-	//Trophies
-	drawJar(jar_trophy_png_index, jar_empty_png_x, jar_empty_png_y, (alpha == 0xFF ? "Trophies" : ""), alpha);
-
-	//USB save
-	drawJar(jar_usb_png_index, jar_usb_png_x, jar_usb_png_y, (alpha == 0xFF ? "USB Saves" : ""), alpha);
-	
-	//HDD save
-	drawJar(jar_hdd_png_index, jar_hdd_png_x, jar_hdd_png_y, (alpha == 0xFF ? "HDD Saves" : ""), alpha);
-
-	//Online cheats
-	drawJar(jar_db_png_index, jar_db_png_x, jar_db_png_y, (alpha == 0xFF ? (apollo_config.online_opt ? "FTP Server" : "Online DB") : ""), alpha);
-	
-	//User Backup
-	drawJar(jar_bup_png_index, jar_bup_png_x, jar_bup_png_y, (alpha == 0xFF ? "User Tools" : ""), alpha);
-
-	//Options
-	drawJar(jar_opt_png_index, jar_opt_png_x, jar_opt_png_y, (alpha == 0xFF ? "Settings" : ""), alpha);
-	
-	//About
-	drawJar(jar_about_png_index, jar_about_png_x, jar_about_png_y, (alpha == 0xFF ? "About" : ""), alpha);
-
-	SetFontAlign(FONT_ALIGN_LEFT);
-}
-
 void drawSplashLogo(int mode)
 {
 	int ani, max;
@@ -374,7 +312,7 @@ void drawEndLogo(void)
 	{
 		// clear the current display buffer
 		SDL_RenderClear(renderer);
-		DrawBackground2D(0xFFFFFFFF);
+		DrawBackground2D(NV_BG);
 
 		//App description
 		DrawTextureCentered(&menu_textures[logo_png_index], SCREEN_WIDTH/2, SCREEN_HEIGHT /2, 0, menu_textures[logo_png_index].width *3/4, menu_textures[logo_png_index].height *3/4, 0xFFFFFF00 | 0xFF);
@@ -391,73 +329,13 @@ void drawEndLogo(void)
 	}
 }
 
-static void _draw_MainMenu(uint8_t alpha)
-{
-	//------------ Backgrounds
-
-	//Background
-	DrawBackgroundTexture(0, 0xFF);
-	
-	//App logo
-	DrawTexture(&menu_textures[logo_png_index], logo_png_x, logo_png_y, 0, logo_png_w, logo_png_h, 0xFFFFFFFF);
-	
-	//App description
-	DrawTextureCenteredX(&menu_textures[logo_text_png_index], SCREEN_WIDTH/2, SCREEN_HEIGHT/2 - 40, 0, menu_textures[logo_text_png_index].width * 3/2, menu_textures[logo_text_png_index].height * 3/2, 0xFFFFFF00 | 0xFF);
-
-	drawColumns(alpha);
-
-	//------------ Icons
-	drawJars(alpha);
-}
-
 void Draw_MainMenu_Ani(void)
 {
-	int max = MENU_ANI_MAX, ani = 0;
-	for (ani = 0; ani < max; ani++)
-	{
-		SDL_RenderClear(renderer);
-		DrawBackground2D(0xFFFFFFFF);
-		
-		//------------ Backgrounds
-		u8 bg_a = (u8)(ani * 2);
-		if (bg_a < 0x20)
-			bg_a = 0x20;
-		int logo_a_t = ((ani < 0x30) ? 0 : ((ani - 0x20)*3));
-		if (logo_a_t > 0xFF)
-			logo_a_t = 0xFF;
-		u8 logo_a = (u8)logo_a_t;
-		
-		//Background
-		DrawBackgroundTexture(0, bg_a);
-		
-		//App logo
-		DrawTexture(&menu_textures[logo_png_index], logo_png_x, logo_png_y, 0, logo_png_w, logo_png_h, 0xFFFFFF00 | logo_a);
-		
-		//App description
-		DrawTextureCenteredX(&menu_textures[logo_text_png_index], SCREEN_WIDTH/2, SCREEN_HEIGHT/2 - 40, 0, menu_textures[logo_text_png_index].width * 3/2, menu_textures[logo_text_png_index].height * 3/2, 0xFFFFFF00 | logo_a);
-
-		SDL_RenderPresent(renderer);
-	}
-	
-	max = MENU_ANI_MAX / 2;
-	int rate = (0x100 / max);
-	for (ani = 0; ani < max; ani++)
-	{
-		SDL_RenderClear(renderer);
-		DrawBackground2D(0xFFFFFFFF);
-		
-		u8 icon_a = (u8)(((ani * rate) > 0xFF) ? 0xFF : (ani * rate));
-		
-		_draw_MainMenu(icon_a);
-		
-		SDL_RenderPresent(renderer);
-
-		if (icon_a == 32)
-			break;
-	}
+	// the dashboard animates itself (spring slide + fade) without blocking input
+	nv_screen_enter();
 }
 
 void Draw_MainMenu(void)
 {
-	_draw_MainMenu(0xFF);
+	nv_draw_dashboard(menu_sel);
 }

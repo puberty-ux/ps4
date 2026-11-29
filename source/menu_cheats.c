@@ -5,6 +5,7 @@
 
 #include "saves.h"
 #include "menu.h"
+#include "nova.h"
 #include "menu_gui.h"
 #include "libfont.h"
 
@@ -81,7 +82,7 @@ static void DrawOptions(option_entry_t* option, u8 alpha, int y_inc, int selInde
             //Selector
             if (c == selIndex)
             {
-                DrawTexture(&menu_textures[mark_line_png_index], MENU_SPLIT_OFF, yOff, 0, SCREEN_WIDTH - MENU_SPLIT_OFF, menu_textures[mark_line_png_index].height * 2, 0xFFFFFF00 | alpha);
+                nv_select_bar(1, MENU_SPLIT_OFF + 40, yOff, SCREEN_WIDTH - MENU_SPLIT_OFF - 120, y_inc, alpha);
             }
         }
         yOff += y_inc;
@@ -217,7 +218,7 @@ int DrawCodes(code_entry_t* code, u8 alpha, int y_inc, int xOff, int selIndex)
             
             //Selector
             if (c == selIndex)
-                DrawTexture(&menu_textures[mark_line_png_index], xOff, yOff, 0, SCREEN_WIDTH - xOff, menu_textures[mark_line_png_index].height * 2, 0xFFFFFF00 | alpha);
+                nv_select_bar(2, xOff + 40, yOff, SCREEN_WIDTH - xOff - 120, y_inc, alpha);
         }
         yOff += y_inc;
     }
@@ -371,8 +372,7 @@ skip_draw:
         
         if (x == selIndex)
         {
-            DrawTexture(&menu_textures[mark_line_png_index], 0, game_y, 0, SCREEN_WIDTH, menu_textures[mark_line_png_index].height * 2, 0xFFFFFF00 | alpha);
-            DrawTextureCenteredX(&menu_textures[mark_arrow_png_index], MENU_ICON_OFF - 20, game_y, 0, (2 * y_inc) / 3, y_inc + 2, 0xFFFFFF00 | alpha);
+            nv_select_bar(3, 90, game_y, SCREEN_WIDTH - 230, y_inc, alpha);
         }
         
         game_y += y_inc;
@@ -463,8 +463,7 @@ skip_code:
         if (x == selIndex)
         {
             //Draw selection bar
-            DrawTexture(&menu_textures[mark_line_png_index], 0, game_y, 0, SCREEN_WIDTH, menu_textures[mark_line_png_index].height * 2, 0xFFFFFF00 | alpha);
-            DrawTextureCenteredX(&menu_textures[mark_arrow_png_index], MENU_ICON_OFF - 20, game_y, 0, (2 * y_inc) / 3, y_inc + 2, 0xFFFFFF00 | alpha);
+            nv_select_bar(3, 90, game_y, SCREEN_WIDTH - 230, y_inc, alpha);
         }
         
         game_y += y_inc;

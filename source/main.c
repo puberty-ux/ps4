@@ -24,6 +24,7 @@
 //Menus
 #include "menu.h"
 #include "menu_gui.h"
+#include "nova.h"
 
 //Font
 #include "libfont.h"
@@ -218,6 +219,27 @@ static const char* get_button_prompts(char* prompt)
 
 		case MENU_HEX_EDITOR:
 			snprintf(prompt, 0xFF, "\x10 %s    \x11 %s    \x12 %s    \x13 %s", _("Value Up"), _("Value Down"), _("Search"), _("Exit"));
+			break;
+
+		case MENU_NOVA_GAMES:
+			snprintf(prompt, 0xFF, "\x10 %s    \x13 %s    \x11 %s", _("Cheats & saves"), _("Back"), _("Rescan"));
+			break;
+
+		case MENU_NOVA_GAME:
+		case MENU_NOVA_NETWORK:
+			snprintf(prompt, 0xFF, "\x10 %s    \x13 %s", _("Select"), _("Back"));
+			break;
+
+		case MENU_NOVA_FILES:
+			snprintf(prompt, 0xFF, "\x10 %s    \x12 %s    \x11 %s    R2 %s    \x13 %s", _("Open"), _("Actions"), _("Mark"), _("Paste"), _("Up"));
+			break;
+
+		case MENU_NOVA_STREAM:
+			snprintf(prompt, 0xFF, "%s    \x13 %s", _("Left/Right: switch guide"), _("Back"));
+			break;
+
+		case MENU_NOVA_SYSTEM:
+			snprintf(prompt, 0xFF, "%s    \x10 %s    \x13 %s", _("Left/Right: change"), _("Select"), _("Back"));
 			break;
 
 		case MENU_MAIN_SCREEN:
@@ -724,6 +746,10 @@ s32 main(s32 argc, const char* argv[])
 	//Set options
 	update_callback(!apollo_config.update);
 
+	// re-apply a fan mode the user chose earlier (factory mode touches nothing)
+	if (nv_fan_mode() != 0)
+		nv_fan_set_mode(nv_fan_mode());
+
 	// Start BGM audio thread
 	SDL_CreateThread(&LoadSounds, "audio_thread", NULL);
 
@@ -741,6 +767,10 @@ s32 main(s32 argc, const char* argv[])
 		// Clear the canvas
 		SDL_SetRenderDrawColor(renderer, 0, 0, 0, 0xFF);
 		SDL_RenderClear(renderer);
+
+		nv_frame_begin();
+		nv_ftp_tick();
+		nv_fan_tick();
 
 		orbisPadUpdate();
 		drawScene();
