@@ -425,6 +425,7 @@ static void SetMenu(int id)
 		case MENU_NOVA_GAMES:
 		case MENU_NOVA_FILES:
 		case MENU_NOVA_LIBRARY:
+		case MENU_NOVA_STORE:
 		case MENU_NOVA_MUSIC:
 		case MENU_NOVA_SHARE:
 		case MENU_NOVA_SYSTEM:
@@ -1184,6 +1185,10 @@ void drawScene(void)
 
 		case MENU_NOVA_LIBRARY:
 			nv_menu_library();
+			break;
+
+		case MENU_NOVA_STORE:
+			nv_menu_store();
 			break;
 
 		case MENU_NOVA_SHARE:

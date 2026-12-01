@@ -926,6 +926,7 @@ static const nv_section_t sections[SEC_COUNT] = {
 	{ "Saves",    "Back up, resign, unlock and patch your saves.",            NVI_SAVES,    0x43E3C8FF, 0x0E9F9AFF },
 	{ "Files",    "Browse the HDD and USB like Finder.",                      NVI_FILES,    0x6CC6FFFF, 0x2D7FF9FF },
 	{ "Library",  "Your own folders of songs and videos.",                    NVI_LIBRARY,  0xFF6FAEFF, 0xFF2D55FF },
+	{ "Store",    "Homebrew apps, game updates, patches and downloads.",      NVI_DOWNLOAD, 0x64D2FFFF, 0x0A84FFFF },
 	{ "Share",    "Open your PS4 files from a phone or PC browser, or FTP.",  NVI_SHARE,    0x5BE38FFF, 0x18A957FF },
 	{ "Online",   "Community saves for your games.",                          NVI_ONLINE,   0x8C9BFFFF, 0x4253E6FF },
 	{ "System",   "Temperatures, storage and console info.",                  NVI_SYSTEM,   0x9AA6BCFF, 0x4A5568FF },
@@ -950,6 +951,7 @@ int nv_section_for_menu(int id)
 	case MENU_PS2VMC_SAVES:
 	case MENU_DCVMC_SAVES:   return SEC_SAVES;
 	case MENU_NOVA_FILES:    return SEC_FILES;
+	case MENU_NOVA_STORE:    return SEC_STORE;
 	case MENU_NOVA_LIBRARY:
 	case MENU_NOVA_MUSIC:    return SEC_LIBRARY;
 	case MENU_NOVA_SHARE:    return SEC_SHARE;
@@ -980,6 +982,7 @@ void nv_open_section(int i)
 	case SEC_SAVES:    nv_set_menu(MENU_HDD_SAVES); break;
 	case SEC_FILES:    nv_set_menu(MENU_NOVA_FILES); break;
 	case SEC_LIBRARY:  nv_set_menu(MENU_NOVA_LIBRARY); break;
+	case SEC_STORE:    nv_set_menu(MENU_NOVA_STORE); break;
 	case SEC_SHARE:    nv_set_menu(MENU_NOVA_SHARE); break;
 	case SEC_ONLINE:   nv_set_menu(MENU_ONLINE_DB); break;
 	case SEC_SYSTEM:   nv_set_menu(MENU_NOVA_SYSTEM); break;

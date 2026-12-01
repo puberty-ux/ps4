@@ -131,7 +131,7 @@ void nv_empty(int cx, int cy, int icon, const char* title, const char* text, flo
 
 enum nv_section_id
 {
-	SEC_HOME, SEC_GAMES, SEC_CHEATS, SEC_SAVES, SEC_FILES, SEC_LIBRARY,
+	SEC_HOME, SEC_GAMES, SEC_CHEATS, SEC_SAVES, SEC_FILES, SEC_LIBRARY, SEC_STORE,
 	SEC_SHARE, SEC_ONLINE, SEC_SYSTEM, SEC_TROPHIES, SEC_SETTINGS, SEC_COUNT
 };
 
@@ -405,5 +405,96 @@ int  nv_free_space_mb(const char* path, uint64_t* total_mb);
 #define NV_FAN_DEFAULT   79
 #define NV_FAN_MIN       45
 #define NV_FAN_MAX       79
+
+/* ===================================================================== */
+/*  Store: downloads, homebrew, game updates (nova_dl.c, nova_store.c)    */
+/* ===================================================================== */
+
+#define NV_DL_PIECES 64
+enum { DL_QUEUED, DL_RUNNING, DL_PAUSED, DL_DONE, DL_FAILED, DL_CANCELLED, DL_INSTALLED };
+enum { DL_KIND_FILE, DL_KIND_PKG, DL_KIND_GOLDHEN_PATCHES };
+
+typedef struct
+{
+	int id;
+	char title[160];
+	char tid[16];
+	char dest[512];
+	char* urls[NV_DL_PIECES];
+	uint64_t sizes[NV_DL_PIECES];
+	int n_urls;
+	volatile uint64_t total, done;
+	volatile double speed;          /* bytes per second */
+	volatile int state;
+	int kind;
+	int install;                    /* install / unpack when finished */
+	char err[128];
+} nv_dl_t;
+
+void nv_dl_init(void);
+int  nv_dl_add(const char* title, const char* tid, const char* dest, char* const* urls, const uint64_t* sizes, int n, int kind, int install);
+int  nv_dl_count(void);
+nv_dl_t* nv_dl_get(int i);              /* newest first */
+int  nv_dl_active(void);
+int  nv_dl_pending(void);
+void nv_dl_pause(nv_dl_t* j);
+void nv_dl_resume(nv_dl_t* j);
+void nv_dl_cancel(nv_dl_t* j);
+void nv_dl_remove(nv_dl_t* j, int delete_file);
+int  nv_dl_finish(nv_dl_t* j);          /* install / unpack now */
+void nv_dl_tick(void);
+
+enum { APP_OTHER, APP_GAME, APP_EMULATOR, APP_UTILITY, APP_MEDIA, APP_PLUGIN, APP_CATS };
+
+typedef struct
+{
+	char tid[16];
+	char name[96];
+	char author[64];
+	char* desc;
+	char category[32];
+	int  cat;
+	char image[256];
+	char package[256];
+	char version[16];
+	char size[24];
+	char fw[16];
+	char updated[16];
+	long long downloads;
+} nv_app_t;
+
+void nv_store_load(int force);
+int  nv_store_state(void);              /* 0 idle, 1 loading, 2 ready, 3 failed */
+int  nv_store_count(void);
+nv_app_t* nv_store_app(int i);
+void nv_store_package_url(const nv_app_t* a, char* out, size_t size);
+struct t_png_texture* nv_store_cover(nv_app_t* a);
+
+enum { UPD_CHECKING, UPD_NONE, UPD_CURRENT, UPD_AVAILABLE };
+
+typedef struct
+{
+	char tid[16];
+	char name[128];
+	char installed[16];
+	char latest[16];
+	char manifest[512];
+	uint64_t size;
+	volatile int state;
+} nv_update_t;
+
+void nv_updates_check(void);
+int  nv_updates_busy(void);
+int  nv_updates_count(void);
+nv_update_t* nv_update(int i);
+int  nv_updates_available(void);
+int  nv_update_download(nv_update_t* u);
+
+int  nv_patches_download(void);
+int  nv_patches_installed(void);
+int  nv_patches_for(const char* tid, char names[][96], char vers[][16], int max);
+
+void nv_menu_store(void);
+void nv_store_enter(void);
 
 #endif

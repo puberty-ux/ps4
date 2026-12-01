@@ -731,6 +731,7 @@ s32 main(s32 argc, const char* argv[])
 	nv_ui_load();
 	nv_config_load();
 	nv_settings_sync();
+	nv_dl_init();
 	initMenuOptions();
 
 #ifndef APOLLO_ENABLE_LOGGING
@@ -767,6 +768,7 @@ s32 main(s32 argc, const char* argv[])
 		nv_frame_begin();
 		nv_ftp_tick();
 		nv_web_tick();
+		nv_dl_tick();
 		nv_fan_tick();
 
 		orbisPadUpdate();

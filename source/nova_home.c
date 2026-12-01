@@ -355,6 +355,7 @@ void nv_enter_menu(int id)
 	case MENU_NOVA_GAMES:   nv_games_enter(); break;
 	case MENU_NOVA_FILES:   nv_files_enter_screen(); break;
 	case MENU_NOVA_LIBRARY: nv_library_enter(); break;
+	case MENU_NOVA_STORE:   nv_store_enter(); break;
 	case MENU_NOVA_MUSIC:   nv_music_enter(); break;
 	}
 }
