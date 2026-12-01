@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <math.h>
 #include <mini18n.h>
 
 #include "saves.h"
@@ -21,9 +22,14 @@
 /*  Library                                                               */
 /* ===================================================================== */
 
+/*
+ * Left: Music / Videos tabs, "All songs" (found automatically on USB drives
+ * and the PS4), "New folder", then your folders. Right: the selected one.
+ * Rows: -1 = the tab bar, 0 = All, 1 = New folder, 2.. = your folders.
+ */
 static int kind = LIB_MUSIC;
-static int focus = 0;            /* 0 folders, 1 buttons, 2 items */
-static int fsel = 0;             /* 0 = "New folder", then folders */
+static int focus = 0;            /* 0 left list, 1 buttons, 2 items */
+static int fsel = 0;
 static float fscroll = 0;
 static int bsel = 0;
 static int isel = 0;
@@ -32,8 +38,13 @@ static nv_menu_t ctx;
 
 static char** items = NULL;
 static int item_n = 0;
-static char* item_ok = NULL;     /* file still exists */
-static int items_for = -2, items_kind = -1;
+static char* item_ok = NULL;
+static int items_for = -99, items_kind = -1, items_scan = -1;
+
+#define ROW_TABS  (-1)
+#define ROW_ALL   0
+#define ROW_NEW   1
+#define FOLDER(i) ((i) - 2)
 
 static void _free_items(void)
 {
@@ -46,24 +57,30 @@ static void _free_items(void)
 
 static void _load_items(int force)
 {
-	int folder = fsel - 1;
-	if (!force && folder == items_for && kind == items_kind)
+	int scan_state = nv_lib_scanned() * 2 + nv_lib_scanning();
+	if (!force && fsel == items_for && kind == items_kind && (fsel != ROW_ALL || scan_state == items_scan))
 		return;
 
 	_free_items();
-	items_for = folder;
+	items_for = fsel;
 	items_kind = kind;
-	if (folder < 0)
+	items_scan = scan_state;
+
+	if (fsel == ROW_ALL)
+		item_n = nv_lib_all_load(kind, &items);
+	else if (fsel >= 2)
+		item_n = nv_lib_load(kind, FOLDER(fsel), &items);
+	else
 		return;
 
-	item_n = nv_lib_load(kind, folder, &items);
 	item_ok = calloc(item_n ? item_n : 1, 1);
 	for (int i = 0; i < item_n; i++)
 	{
 		struct stat st;
-		item_ok[i] = (stat(items[i], &st) == 0);
+		item_ok[i] = (fsel == ROW_ALL) || (stat(items[i], &st) == 0);
 	}
 	if (isel >= item_n) isel = item_n ? item_n - 1 : 0;
+	nv_list_enter();
 }
 
 static const char* _base(const char* p)
@@ -75,16 +92,21 @@ static const char* _base(const char* p)
 static const char* _where(const char* p)
 {
 	if (strncmp(p, "/mnt/usb", 8) == 0) { static char u[8]; snprintf(u, sizeof(u), "USB %c", p[8]); return u; }
-	if (strncmp(p, NV_LIB_PATH, strlen(NV_LIB_PATH)) == 0) return _("Saved on this PS4");
-	if (strncmp(p, "/data/", 6) == 0) return _("This PS4");
-	return _("PS4");
+	if (strncmp(p, NV_LIB_PATH, strlen(NV_LIB_PATH)) == 0) return _("Saved on PS4");
+	return _("This PS4");
 }
 
-static void _play_item(int i)
+static const char* _folder_name(void)
+{
+	return fsel == ROW_ALL ? (kind == LIB_MUSIC ? _("All songs") : _("All videos")) : nv_lib_name(kind, FOLDER(fsel));
+}
+
+static void _play_item(int i, int shuffle)
 {
 	if (i < 0 || i >= item_n)
 		return;
 
+	nv_music_set_shuffle(shuffle);
 	if (!item_ok[i])
 	{
 		show_message("%s\n%s\n\n%s", _("This file isn't there right now:"), items[i], _("Plug in the USB drive it was on, or save copies to this PS4."));
@@ -93,16 +115,16 @@ static void _play_item(int i)
 
 	if (kind == LIB_MUSIC)
 	{
-		/* play the folder from this song, skipping missing files */
-		char* ok[NV_LIB_MAX_ITEMS];
+		char** ok = calloc(item_n, sizeof(char*));
 		int n = 0, start = 0;
-		for (int k = 0; k < item_n; k++)
+		for (int k = 0; ok && k < item_n; k++)
 			if (item_ok[k])
 			{
 				if (k == i) start = n;
 				ok[n++] = items[k];
 			}
-		nv_music_play_list(nv_lib_name(kind, fsel - 1), ok, n, start);
+		nv_music_play_list(_folder_name(), ok, n, start);
+		free(ok);
 		nv_set_menu(MENU_NOVA_MUSIC);
 	}
 	else
@@ -118,81 +140,90 @@ static void _new_folder(void)
 
 	int idx = nv_lib_create(kind, name);
 	if (idx < 0)
-		show_message(_("That name can't be used for a folder."));
-	else
 	{
-		fsel = idx + 1;
-		_load_items(1);
-		show_message("%s\n\n%s", _("Folder created."),
-			_("Add songs or videos from Files: select a file, press \x12 and choose Add to Library folder."));
+		show_message("%s\n\n%s", _("That folder could not be made."), _("Use letters and numbers, without / \\ : * ? \" < > |"));
+		return;
 	}
+
+	fsel = idx + 2;
+	focus = 1;
+	bsel = 2;      /* "Add files" */
+	_load_items(1);
 }
 
-static int _buttons(const char** labels, int* icons)
+enum { B_PLAY, B_SHUFFLE, B_ADD, B_RESCAN, B_COPIES, B_RENAME, B_DELETE };
+
+static int _buttons(int* ids, const char** labels, int* icons)
 {
 	int n = 0;
-	if (kind == LIB_MUSIC)
-	{
-		labels[n] = _("Play"); icons[n++] = NVI_PLAY;
-		labels[n] = _("Shuffle"); icons[n++] = NVI_SHUFFLE;
-	}
+	#define BTN(id, l, ic) { ids[n] = id; labels[n] = l; icons[n] = ic; n++; }
+	BTN(B_PLAY, kind == LIB_MUSIC ? _("Play") : _("Play first"), NVI_PLAY);
+	if (kind == LIB_MUSIC) BTN(B_SHUFFLE, _("Shuffle"), NVI_SHUFFLE);
+	if (fsel == ROW_ALL)
+		BTN(B_RESCAN, _("Look again"), NVI_REFRESH)
 	else
 	{
-		labels[n] = _("Play first"); icons[n++] = NVI_PLAY;
+		BTN(B_ADD, kind == LIB_MUSIC ? _("Add songs") : _("Add videos"), NVI_PLUS);
+		BTN(B_COPIES, _("Save copies to PS4"), NVI_SAVE_DL);
+		BTN(B_RENAME, _("Rename"), NVI_RENAME);
+		BTN(B_DELETE, _("Delete"), NVI_TRASH);
 	}
-	labels[n] = _("Save copies to PS4"); icons[n++] = NVI_SAVE_DL;
-	labels[n] = _("Rename"); icons[n++] = NVI_RENAME;
-	labels[n] = _("Delete"); icons[n++] = NVI_TRASH;
+	#undef BTN
 	return n;
 }
 
-static void _press_button(int b)
+static void _press_button(int id)
 {
-	int folder = fsel - 1;
+	int folder = FOLDER(fsel);
 	char name[64];
-	int shift = (kind == LIB_MUSIC) ? 0 : 1;   /* videos have no shuffle */
 
-	if (b == 0)
+	nv_press();
+	switch (id)
 	{
-		nv_music_set_shuffle(0);
-		_play_item(0);
-		return;
-	}
-	if (b + shift == 1)
-	{
-		nv_music_set_shuffle(1);
-		_play_item(item_n ? rand() % item_n : 0);
-		return;
-	}
-
-	switch (b + shift)
-	{
-	case 2:
+	case B_PLAY:    _play_item(0, 0); break;
+	case B_SHUFFLE: _play_item(item_n ? rand() % item_n : 0, 1); break;
+	case B_RESCAN:  nv_lib_scan(); break;
+	case B_ADD:
+		nv_files_pick_begin(kind, folder);
+		break;
+	case B_COPIES:
 		if (!item_n) break;
 		if (show_dialog(DIALOG_TYPE_YESNO, "%s\n\n%s", _("Copy every file of this folder into the PS4?"),
 			_("They keep playing without the USB drive. This uses space on the PS4.")))
 		{
 			int n = nv_lib_save_copies(kind, folder);
 			_load_items(1);
-			notify_popup(NOTIFICATION_ICON_DEFAULT, "%d %s", n, _("files saved to this PS4"));
+			nv_toast("%d %s", n, _("files saved to this PS4"));
 		}
 		break;
-	case 3:
+	case B_RENAME:
 		snprintf(name, sizeof(name), "%s", nv_lib_name(kind, folder));
 		if (osk_dialog_get_text(_("New name"), name, sizeof(name)) && !nv_lib_rename(kind, folder, name))
 			show_message(_("That name can't be used, or another folder has it."));
 		_load_items(1);
 		break;
-	case 4:
+	case B_DELETE:
 		if (show_dialog(DIALOG_TYPE_YESNO, "%s\n%s\n\n%s", _("Delete this folder?"), nv_lib_name(kind, folder),
 			_("Your songs and videos are not deleted, only this list. Saved copies stay in Files > Music / Videos.")))
 		{
 			nv_lib_delete(kind, folder);
-			fsel = 0;
+			fsel = ROW_ALL;
 			focus = 0;
 			_load_items(1);
 		}
 		break;
+	}
+}
+
+static void _eq_bars(int x, int y, int h, uint32_t c, float a)
+{
+	/* little "now playing" equaliser */
+	float t = nv_time();
+	for (int b = 0; b < 3; b++)
+	{
+		float v = nv_music_paused() ? 0.3f : 0.35f + 0.65f * fabsf(sinf(t * (5.0f + b * 1.7f) + b));
+		int bh = (int)(h * v);
+		nv_fill_round(x + b * 9, y + h - bh, 6, bh, 3, nv_alpha(c, a));
 	}
 }
 
@@ -208,151 +239,201 @@ static void _draw_library(void)
 
 	nv_shell(SEC_LIBRARY);
 
-	/* folders */
+	/* left list */
 	int x = NV_MAIN_X, y = NV_TOP + dy, w = 495, h = NV_BOTTOM - NV_TOP;
 	nv_glass(x, y, w, h, NV_RADIUS, a);
 	nv_tx(x + 30, y + 27, _("Library"), NV_PX_H2, 1, nv_alpha(NV_TEXT, a));
-	nv_tx(x + 30, y + 84, _("Your own folders of songs and videos"), NV_PX_TINY, 0, nv_alpha(NV_MUTED, a));
-	nv_tabs(x + 30, y + 132, tabs, 2, kind, 0, a);
-	nv_tx_r(x + w - 30, y + 150, "L1 / R1", NV_PX_TINY - 1, 0, nv_alpha(NV_FAINT, a));
+	nv_tabs(x + 30, y + 96, tabs, 2, kind, focus == 0 && fsel == ROW_TABS, a);
+	nv_tx_r(x + w - 30, y + 114, "L1 / R1", NV_PX_TINY - 1, 0, nv_alpha(NV_FAINT, a));
 
-	int n = nv_lib_count(kind) + 1, rh = 87, ly = y + 222, lh = h - 222 - 18, visible = lh / rh;
+	int n = nv_lib_count(kind) + 2, rh = 87, ly = y + 186, lh = h - 186 - 18, visible = lh / rh;
+	int cur = fsel < 0 ? 0 : fsel;
 	int target = (int) fscroll;
-	if (fsel < target) target = fsel;
-	if (fsel >= target + visible) target = fsel - visible + 1;
-	fscroll = nv_spring(fscroll, target, 18);
+	if (cur < target) target = cur;
+	if (cur >= target + visible) target = cur - visible + 1;
+	fscroll = nv_spring(fscroll, target, 20);
 
 	SDL_Rect clip = { x, ly, w, lh };
 	SDL_RenderSetClipRect(renderer, &clip);
-	if (focus == 0)
-		nv_row_sel(6, x + 15, ly + (int)((fsel - fscroll) * rh), w - 30, rh - 6, 18, a);
-	else
-		nv_fill_round(x + 15, ly + (int)((fsel - fscroll) * rh), w - 30, rh - 6, 18, nv_alpha(0xFFFFFF14, a));
+	if (fsel >= 0)
+	{
+		if (focus == 0)
+			nv_row_sel(6, x + 15, ly + (int)((fsel - fscroll) * rh), w - 30, rh - 6, 18, a);
+		else
+			nv_fill_round(x + 15, ly + (int)((fsel - fscroll) * rh), w - 30, rh - 6, 18, nv_alpha(0xFFFFFF14, a));
+	}
 
 	for (int i = (int) fscroll; i < n && i <= (int) fscroll + visible + 1; i++)
 	{
-		int ry = ly + (int)((i - fscroll) * rh);
-		if (i == 0)
+		float st = nv_stagger(i - (int) fscroll);
+		float ra = a * st;
+		int ry = ly + (int)((i - fscroll) * rh) + (int)((1 - st) * 20);
+		int big = (i == fsel && focus == 0) ? 4 : 0;
+
+		if (i == ROW_ALL)
 		{
-			nv_fill_round(x + 30, ry + 12, 60, 60, 16, nv_alpha(0xFFFFFF1A, a));
-			nv_icon(NVI_PLUS, x + 30 + 15, ry + 12 + 15, 30, nv_alpha(NV_TEXT, a));
-			nv_tx(x + 111, ry + 27, kind == LIB_MUSIC ? _("New music folder") : _("New video folder"), NV_PX_SMALL + 1, 1, nv_alpha(NV_TEXT, a));
+			nv_tile(kind == LIB_MUSIC ? NVI_LIBRARY : NVI_VIDEO, x + 30 - big, ry + 12 - big, 60 + big * 2, 0xB48CFFFF, 0x6A3CFFFF, ra);
+			nv_tx(x + 111, ry + 13, _folder_name(), NV_PX_SMALL + 1, 1, nv_alpha(NV_TEXT, ra));
+			if (nv_lib_scanning())
+				snprintf(buf, sizeof(buf), "%s", _("Looking on USB and the PS4..."));
+			else
+				snprintf(buf, sizeof(buf), "%d %s \xC2\xB7 %s", nv_lib_all_count(kind), kind == LIB_MUSIC ? _("songs") : _("videos"), _("found automatically"));
+			nv_tx_fit(x + 111, ry + 47, w - 150, buf, NV_PX_CAPS + 1, 0, nv_alpha(NV_MUTED, ra));
 			continue;
 		}
-		nv_tile(kicon, x + 30, ry + 12, 60, c1, c2, a);
-		nv_tx_fit(x + 111, ry + 13, w - 150, nv_lib_name(kind, i - 1), NV_PX_SMALL + 1, 1, nv_alpha(NV_TEXT, a));
-		int c = nv_lib_items(kind, i - 1);
+		if (i == ROW_NEW)
+		{
+			nv_fill_round(x + 30 - big, ry + 12 - big, 60 + big * 2, 60 + big * 2, 16, nv_alpha(0xFFFFFF1A, ra));
+			nv_icon(NVI_PLUS, x + 45, ry + 27, 30, nv_alpha(NV_TEXT, ra));
+			nv_tx(x + 111, ry + 27, kind == LIB_MUSIC ? _("New music folder") : _("New video folder"), NV_PX_SMALL + 1, 1, nv_alpha(NV_TEXT, ra));
+			continue;
+		}
+		nv_tile(kicon, x + 30 - big, ry + 12 - big, 60 + big * 2, c1, c2, ra);
+		nv_tx_fit(x + 111, ry + 13, w - 150, nv_lib_name(kind, FOLDER(i)), NV_PX_SMALL + 1, 1, nv_alpha(NV_TEXT, ra));
+		int c = nv_lib_items(kind, FOLDER(i));
 		snprintf(buf, sizeof(buf), "%d %s", c, kind == LIB_MUSIC ? (c == 1 ? _("song") : _("songs")) : (c == 1 ? _("video") : _("videos")));
-		nv_tx(x + 111, ry + 47, buf, NV_PX_CAPS + 1, 0, nv_alpha(NV_MUTED, a));
+		nv_tx(x + 111, ry + 47, buf, NV_PX_CAPS + 1, 0, nv_alpha(NV_MUTED, ra));
 	}
 	SDL_RenderSetClipRect(renderer, NULL);
 
-	/* folder detail */
+	/* right side */
 	int dx = x + w + 24, dw = NV_MAIN_R - dx;
 	nv_glass(dx, y, dw, h, NV_RADIUS, a);
 
-	if (fsel == 0)
+	if (fsel == ROW_NEW || fsel == ROW_TABS)
 	{
 		nv_empty(dx + dw / 2, y + h / 2 - 60, kicon,
 			kind == LIB_MUSIC ? _("Make a music folder") : _("Make a video folder"),
-			_("Press \x10 to name it. Then add files from Files with \x12 > Add to Library folder."), a);
-		nv_tx_c(dx + dw / 2, y + h / 2 + 120, _("Songs and videos stay where they are. Save copies to keep them on the PS4."),
+			_("Press \x10, name it, then pick songs or videos to put in it."), a);
+		nv_tx_c(dx + dw / 2, y + h / 2 + 120, _("Files stay where they are. \"Save copies to PS4\" keeps them without the USB drive."),
 			NV_PX_TINY, 0, nv_alpha(NV_FAINT, a));
-		goto hints;
+		goto done;
 	}
 
-	int folder = fsel - 1;
 	nv_shadow(dx + 33, y + 30, 144, 144, 33, a);
-	nv_fill_round_vgrad(dx + 33, y + 30, 144, 144, 36, nv_alpha(c1, a), nv_alpha(c2, a));
-	nv_icon(kicon, dx + 33 + 36, y + 30 + 36, 72, nv_alpha(0xFFFFFFFF, a));
-	nv_tx_fit(dx + 204, y + 48, dw - 240, nv_lib_name(kind, folder), NV_PX_H2 + 2, 1, nv_alpha(NV_TEXT, a));
+	if (fsel == ROW_ALL)
+		nv_fill_round_vgrad(dx + 33, y + 30, 144, 144, 36, nv_alpha(0xB48CFFFF, a), nv_alpha(0x6A3CFFFF, a));
+	else
+		nv_fill_round_vgrad(dx + 33, y + 30, 144, 144, 36, nv_alpha(c1, a), nv_alpha(c2, a));
+	nv_icon(fsel == ROW_ALL ? NVI_LIBRARY : kicon, dx + 33 + 36, y + 30 + 36, 72, nv_alpha(0xFFFFFFFF, a));
+	nv_tx_fit(dx + 204, y + 48, dw - 240, _folder_name(), NV_PX_H2 + 2, 1, nv_alpha(NV_TEXT, a));
+
 	int missing = 0;
 	for (int i = 0; i < item_n; i++) missing += !item_ok[i];
-	snprintf(buf, sizeof(buf), "%d %s%s", item_n, kind == LIB_MUSIC ? _("songs") : _("videos"),
-		missing ? _(" \xC2\xB7 some files are on a USB drive that isn't plugged in") : "");
+	if (fsel == ROW_ALL && nv_lib_scanning())
+		snprintf(buf, sizeof(buf), "%s", _("Looking on USB drives and the PS4..."));
+	else
+		snprintf(buf, sizeof(buf), "%d %s%s", item_n, kind == LIB_MUSIC ? _("songs") : _("videos"),
+			missing ? _(" \xC2\xB7 some are on a USB drive that isn't plugged in") : (fsel == ROW_ALL ? _(" on USB and this PS4") : ""));
 	nv_tx_fit(dx + 204, y + 112, dw - 240, buf, NV_PX_SMALL, 0, nv_alpha(missing ? NV_WARN_TEXT : NV_MUTED, a));
 
-	const char* bl[6];
-	int bi[6];
-	int nb = _buttons(bl, bi);
+	int bids[8], bicons[8];
+	const char* bl[8];
+	int nb = _buttons(bids, bl, bicons);
 	int bx = dx + 33;
 	for (int i = 0; i < nb; i++)
 	{
-		if (i == nb - 1)
-			bx += nv_button_danger(bx, y + 198, bl[i], bi[i], focus == 1 && bsel == i, a) + 15;
+		if (bids[i] == B_DELETE)
+			bx += nv_button_danger(bx, y + 198, bl[i], bicons[i], focus == 1 && bsel == i, a) + 15;
 		else
-			bx += nv_button(bx, y + 198, bl[i], bi[i], focus == 1 && bsel == i, a) + 15;
+			bx += nv_button(bx, y + 198, bl[i], bicons[i], focus == 1 && bsel == i, a) + 15;
 	}
 
-	int iy = y + 294, ih = h - 294 - 24, irh = 72, ivis = ih / irh;
+	int iy = y + 294, ih = h - 294 - 70, irh = 72, ivis = ih / irh;
 	nv_fill_rect(dx + 33, iy - 15, dw - 66, 2, nv_alpha(0xFFFFFF14, a));
 
 	if (!item_n)
 	{
-		nv_empty(dx + dw / 2, iy + ih / 2 - 20, NVI_FILES, _("This folder is empty"),
-			_("Open Files, select songs with \x11, press \x12 and pick Add to Library folder."), a);
-		goto hints;
+		if (fsel == ROW_ALL)
+			nv_empty(dx + dw / 2, iy + ih / 2 - 20, kicon, nv_lib_scanning() ? _("Looking...") : _("Nothing found yet"),
+				_("Put songs or videos on a USB drive (any folder), plug it in and press Look again."), a);
+		else
+			nv_empty(dx + dw / 2, iy + ih / 2 - 20, NVI_PLUS, _("This folder is empty"),
+				kind == LIB_MUSIC ? _("Press Add songs to pick them from USB or the PS4.") : _("Press Add videos to pick them from USB or the PS4."), a);
+		goto done;
 	}
 
-	target = (int) iscroll;
-	if (isel < target) target = isel;
-	if (isel >= target + ivis) target = isel - ivis + 1;
-	iscroll = nv_spring(iscroll, target, 18);
+	int target2 = (int) iscroll;
+	if (isel < target2) target2 = isel;
+	if (isel >= target2 + ivis) target2 = isel - ivis + 1;
+	iscroll = nv_spring(iscroll, target2, 20);
 
 	SDL_Rect clip2 = { dx, iy, dw, ih };
 	SDL_RenderSetClipRect(renderer, &clip2);
 	if (focus == 2)
 		nv_row_sel(7, dx + 21, iy + (int)((isel - iscroll) * irh), dw - 42, irh - 6, 15, a);
 
+	const char* playing_path = (kind == LIB_MUSIC && nv_music_active()) ? nv_music_path(nv_music_current()) : "";
 	for (int i = (int) iscroll; i < item_n && i <= (int) iscroll + ivis + 1; i++)
 	{
-		int ry = iy + (int)((i - iscroll) * irh);
-		int playing = (kind == LIB_MUSIC && nv_music_active() && strcmp(nv_music_path(nv_music_current()), items[i]) == 0);
+		float st = nv_stagger(i - (int) iscroll);
+		float ra = a * st;
+		int ry = iy + (int)((i - iscroll) * irh) + (int)((1 - st) * 16);
+		int playing = playing_path[0] && strcmp(playing_path, items[i]) == 0;
 		uint32_t tc = item_ok[i] ? NV_TEXT : NV_FAINT;
 
-		snprintf(buf, sizeof(buf), "%d", i + 1);
 		if (playing)
-			nv_icon(nv_music_paused() ? NVI_PAUSE : NVI_VOLUME, dx + 45, ry + 21, 27, nv_alpha(0xFF9ACBFF, a));
+			_eq_bars(dx + 48, ry + 20, 27, 0xFF9ACBFF, ra);
 		else
-			nv_tx_c(dx + 60, ry + 21, buf, NV_PX_TINY, 0, nv_alpha(NV_FAINT, a));
+		{
+			snprintf(buf, sizeof(buf), "%d", i + 1);
+			nv_tx_c(dx + 60, ry + 21, buf, NV_PX_TINY, 0, nv_alpha(NV_FAINT, ra));
+		}
 
 		char title[256];
 		snprintf(title, sizeof(title), "%s", _base(items[i]));
 		char* dot = strrchr(title, '.');
 		if (dot && dot != title) *dot = 0;
-		nv_tx_fit(dx + 105, ry + 19, dw - 520, title, NV_PX_SMALL + 1, playing, nv_alpha(playing ? 0xFF9ACBFF : tc, a));
+		nv_tx_fit(dx + 105, ry + 19, dw - 520, title, NV_PX_SMALL + 1, playing, nv_alpha(playing ? 0xFF9ACBFF : tc, ra));
 
-		const char* where = item_ok[i] ? _where(items[i]) : _("Missing");
-		nv_tx_r(dx + dw - 150, ry + 22, where, NV_PX_TINY, 0, nv_alpha(item_ok[i] ? NV_MUTED : NV_WARN_TEXT, a));
+		nv_tx_r(dx + dw - 150, ry + 22, item_ok[i] ? _where(items[i]) : _("Missing"), NV_PX_TINY, 0, nv_alpha(item_ok[i] ? NV_MUTED : NV_WARN_TEXT, ra));
 		const char* ext = strrchr(items[i], '.');
 		if (ext)
 		{
 			char up[8];
 			snprintf(up, sizeof(up), "%s", ext + 1);
 			for (char* p = up; *p; p++) if (*p >= 'a' && *p <= 'z') *p -= 32;
-			nv_tx_r(dx + dw - 45, ry + 22, up, NV_PX_TINY, 1, nv_alpha(NV_FAINT, a));
+			nv_tx_r(dx + dw - 45, ry + 22, up, NV_PX_TINY, 1, nv_alpha(NV_FAINT, ra));
 		}
 	}
 	SDL_RenderSetClipRect(renderer, NULL);
 
-hints:
+done:
+	if (focus == 0)
+		nv_hints(dx + 33, NV_BOTTOM - 48, fsel == ROW_TABS ? "\xE2\x86\x90 \xE2\x86\x92 Music / Videos    \xE2\x86\x93 Folders    \x13 Home"
+			: "\x10 Open    \xE2\x86\x91 \xE2\x86\x93 Move    L1 / R1 Music / Videos    \x13 Home", 1.0f);
+	else if (focus == 1)
+		nv_hints(dx + 33, NV_BOTTOM - 48, "\x10 Do it    \xE2\x86\x90 \xE2\x86\x92 Buttons    \xE2\x86\x93 List    \x13 Folders", 1.0f);
+	else
+		nv_hints(dx + 33, NV_BOTTOM - 48, "\x10 Play    \x12 More    \xE2\x86\x91 Buttons    \x13 Folders", 1.0f);
+
 	if (ctx.open)
 		nv_menu_draw(&ctx, dx + dw / 2 - 270, y + 300);
 }
 
+static void _switch_kind(int k)
+{
+	if (k == kind) return;
+	kind = k;
+	isel = 0;
+	iscroll = 0;
+	nv_row_sel_snap(6);
+	_load_items(1);
+}
+
 void nv_menu_library(void)
 {
-	int n = nv_lib_count(kind) + 1;
+	int n = nv_lib_count(kind) + 2;
 	if (fsel >= n) fsel = n - 1;
 	_load_items(0);
 
 	if (ctx.open)
 	{
 		int r = nv_menu_input(&ctx);
-		if (r == 0) _play_item(isel);
+		if (r == 0) _play_item(isel, 0);
 		else if (r == 1)
 		{
-			if (nv_lib_remove(kind, fsel - 1, isel))
+			if (nv_lib_remove(kind, FOLDER(fsel), isel))
 				_load_items(1);
 		}
 		else if (r == 2)
@@ -365,35 +446,52 @@ void nv_menu_library(void)
 			nv_set_menu(MENU_NOVA_FILES);
 			return;
 		}
+		else if (r == 3)
+			nv_lib_add_dialog(items[isel]);
 		if (menu_id != MENU_NOVA_LIBRARY) return;
 		_draw_library();
 		return;
 	}
 
-	if (orbisPadGetButtonPressed(ORBIS_PAD_BUTTON_L1) || orbisPadGetButtonPressed(ORBIS_PAD_BUTTON_R1))
-	{
-		kind = !kind;
-		fsel = 0;
-		focus = 0;
-		isel = 0;
-		_load_items(1);
-	}
+	if (orbisPadGetButtonPressed(ORBIS_PAD_BUTTON_L1))
+		_switch_kind(LIB_MUSIC);
+	else if (orbisPadGetButtonPressed(ORBIS_PAD_BUTTON_R1))
+		_switch_kind(LIB_VIDEOS);
 	else if (focus == 0)
 	{
-		if (orbisPadGetButtonHold(ORBIS_PAD_BUTTON_UP)) { fsel = (fsel + n - 1) % n; isel = 0; iscroll = 0; }
-		else if (orbisPadGetButtonHold(ORBIS_PAD_BUTTON_DOWN)) { fsel = (fsel + 1) % n; isel = 0; iscroll = 0; }
-		else if (orbisPadGetButtonPressed(ORBIS_PAD_BUTTON_CROSS) || orbisPadGetButtonPressed(ORBIS_PAD_BUTTON_RIGHT))
+		if (fsel == ROW_TABS)
 		{
-			if (fsel == 0)
-			{
-				if (orbisPadGetButtonPressed(ORBIS_PAD_BUTTON_CROSS))
-					_new_folder();
-			}
+			if (orbisPadGetButtonHold(ORBIS_PAD_BUTTON_LEFT)) _switch_kind(LIB_MUSIC);
+			else if (orbisPadGetButtonHold(ORBIS_PAD_BUTTON_RIGHT)) _switch_kind(LIB_VIDEOS);
+			else if (orbisPadGetButtonHold(ORBIS_PAD_BUTTON_DOWN) || orbisPadGetButtonPressed(ORBIS_PAD_BUTTON_CROSS)) fsel = ROW_ALL;
+		}
+		else if (orbisPadGetButtonHold(ORBIS_PAD_BUTTON_UP))
+		{
+			fsel--;
+			isel = 0;
+			iscroll = 0;
+		}
+		else if (orbisPadGetButtonHold(ORBIS_PAD_BUTTON_DOWN) && fsel < n - 1)
+		{
+			fsel++;
+			isel = 0;
+			iscroll = 0;
+		}
+		else if (orbisPadGetButtonPressed(ORBIS_PAD_BUTTON_CROSS))
+		{
+			nv_press();
+			if (fsel == ROW_NEW)
+				_new_folder();
 			else
 			{
 				focus = item_n ? 2 : 1;
 				bsel = 0;
 			}
+		}
+		else if (orbisPadGetButtonPressed(ORBIS_PAD_BUTTON_RIGHT) && fsel != ROW_NEW)
+		{
+			focus = item_n ? 2 : 1;
+			bsel = 0;
 		}
 		else if (orbisPadGetButtonPressed(ORBIS_PAD_BUTTON_CIRCLE))
 		{
@@ -403,9 +501,9 @@ void nv_menu_library(void)
 	}
 	else if (focus == 1)
 	{
-		const char* bl[6];
-		int bi[6];
-		int nb = _buttons(bl, bi);
+		int bids[8], bicons[8];
+		const char* bl[8];
+		int nb = _buttons(bids, bl, bicons);
 
 		if (orbisPadGetButtonHold(ORBIS_PAD_BUTTON_LEFT))
 		{
@@ -413,11 +511,11 @@ void nv_menu_library(void)
 			else focus = 0;
 		}
 		else if (orbisPadGetButtonHold(ORBIS_PAD_BUTTON_RIGHT) && bsel < nb - 1) bsel++;
-		else if (orbisPadGetButtonPressed(ORBIS_PAD_BUTTON_DOWN) && item_n) focus = 2;
+		else if (orbisPadGetButtonHold(ORBIS_PAD_BUTTON_DOWN) && item_n) focus = 2;
 		else if (orbisPadGetButtonPressed(ORBIS_PAD_BUTTON_CIRCLE)) focus = 0;
 		else if (orbisPadGetButtonPressed(ORBIS_PAD_BUTTON_CROSS))
 		{
-			_press_button(bsel);
+			_press_button(bids[bsel < nb ? bsel : 0]);
 			if (menu_id != MENU_NOVA_LIBRARY) return;
 		}
 	}
@@ -429,23 +527,30 @@ void nv_menu_library(void)
 			else focus = 1;
 		}
 		else if (orbisPadGetButtonHold(ORBIS_PAD_BUTTON_DOWN) && isel < item_n - 1) isel++;
+		else if (orbisPadGetButtonHold(ORBIS_PAD_BUTTON_L2)) isel = isel > 10 ? isel - 10 : 0;
+		else if (orbisPadGetButtonHold(ORBIS_PAD_BUTTON_R2)) isel = isel + 10 < item_n ? isel + 10 : item_n - 1;
 		else if (orbisPadGetButtonPressed(ORBIS_PAD_BUTTON_LEFT) || orbisPadGetButtonPressed(ORBIS_PAD_BUTTON_CIRCLE)) focus = 0;
 		else if (orbisPadGetButtonPressed(ORBIS_PAD_BUTTON_CROSS))
 		{
-			nv_music_set_shuffle(0);
-			_play_item(isel);
+			nv_press();
+			_play_item(isel, 0);
 			if (menu_id != MENU_NOVA_LIBRARY) return;
 		}
 		else if (orbisPadGetButtonPressed(ORBIS_PAD_BUTTON_TRIANGLE) && item_n)
 		{
 			nv_menu_open(&ctx, _base(items[isel]));
 			nv_menu_add(&ctx, 0, NVI_PLAY, _("Play"), 0);
-			nv_menu_add(&ctx, 1, NVI_CLOSE, _("Remove from this folder"), 1);
+			if (fsel >= 2)
+				nv_menu_add(&ctx, 1, NVI_CLOSE, _("Remove from this folder"), 1);
+			else
+				nv_menu_add(&ctx, 3, NVI_LIBRARY, _("Add to a folder"), 0);
 			nv_menu_add(&ctx, 2, NVI_FILES, _("Show in Files"), 0);
 			nv_row_sel_snap(30);
 		}
 	}
 
+	if (fsel != items_for)
+		_load_items(0);
 	_draw_library();
 }
 
@@ -453,7 +558,10 @@ void nv_library_enter(void)
 {
 	nv_lib_reload(LIB_MUSIC);
 	nv_lib_reload(LIB_VIDEOS);
+	if (!nv_lib_scanned() && !nv_lib_scanning())
+		nv_lib_scan();
 	_load_items(1);
+	nv_list_enter();
 }
 
 /* ===================================================================== */
@@ -505,9 +613,20 @@ static void _draw_music(void)
 	int art = 420, ax = x + (w - art) / 2, ay = y + 48;
 	nv_shadow(ax, ay, art, art, 48, a);
 	nv_fill_round_vgrad(ax, ay, art, art, 48, nv_alpha(0xFF6FAEFF, a), nv_alpha(0x7C3AEDFF, a));
-	nv_fill_circle(ax + art / 2, ay + art / 2, 150, nv_alpha(0x0000002E, a));
-	nv_fill_circle(ax + art / 2, ay + art / 2, 108, nv_alpha(0xFFFFFF14, a));
-	nv_icon(NVI_MUSIC, ax + art / 2 - 60, ay + art / 2 - 60, 120, nv_alpha(0xFFFFFFE6, a));
+	{
+		/* the art breathes with the music: rings pulse and bars dance */
+		float t = nv_time();
+		int playing = nv_music_active() && !nv_music_paused();
+		float beat = playing ? 0.5f + 0.5f * sinf(t * 7.5f) : 0;
+		nv_fill_circle(ax + art / 2, ay + art / 2, 150 + (int)(beat * 10), nv_alpha(0x0000002E, a));
+		nv_fill_circle(ax + art / 2, ay + art / 2, 108 + (int)(beat * 6), nv_alpha(0xFFFFFF14, a));
+		for (int b = 0; b < 7; b++)
+		{
+			float v = playing ? 0.25f + 0.75f * fabsf(sinf(t * (3.1f + b * 0.9f) + b * 1.3f)) : 0.2f + 0.05f * (b % 3);
+			int bh = (int)(150 * v);
+			nv_fill_round(ax + art / 2 - 7 * 15 + b * 30 - 6, ay + art / 2 + 75 - bh, 18, bh, 9, nv_alpha(0xFFFFFFE6, a));
+		}
+	}
 
 	if (cur >= 0)
 	{

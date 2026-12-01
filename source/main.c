@@ -781,6 +781,8 @@ s32 main(s32 argc, const char* argv[])
 		if (menu_id)
 			helpFooter();
 
+		nv_toast_draw();
+
 #ifdef APOLLO_ENABLE_LOGGING
 		// Calculate FPS and ms/frame
 		SetFontColor(APP_FONT_COLOR | 0xFF, 0);

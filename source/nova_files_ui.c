@@ -9,6 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <math.h>
 #include <mini18n.h>
 
 #include "saves.h"
@@ -25,6 +26,49 @@ static int sel = 0;
 static float scroll = 0;
 static int act_sel = 0;
 static nv_menu_t ctx;
+static float hl_idx = 0;
+
+/* "add songs to a Library folder" mode, started from the Library */
+static int pick_on = 0, pick_kind = 0, pick_folder = 0, pick_added = 0;
+
+void nv_files_pick_begin(int kind, int folder)
+{
+	pick_on = 1;
+	pick_kind = kind;
+	pick_folder = folder;
+	pick_added = 0;
+	if (dir_exists("/mnt/usb0/") == SUCCESS)
+		nv_files_open("/mnt/usb0/");
+	else if (dir_exists("/mnt/usb1/") == SUCCESS)
+		nv_files_open("/mnt/usb1/");
+	else
+		nv_files_open("/data/novavault/downloads/");
+	nv_set_menu(MENU_NOVA_FILES);
+}
+
+static void _pick_done(void)
+{
+	pick_on = 0;
+	nv_set_menu(MENU_NOVA_LIBRARY);
+}
+
+/* free space is a system call: only ask once per folder and second */
+static int _free_mb(uint64_t* total)
+{
+	static char last[512] = "";
+	static uint32_t when = 0;
+	static int mb = -1;
+	static uint64_t tot = 0;
+
+	if (strcmp(last, nv_files_cwd()) || SDL_GetTicks() - when > 3000)
+	{
+		snprintf(last, sizeof(last), "%s", nv_files_cwd());
+		when = SDL_GetTicks();
+		mb = nv_free_space_mb(last, &tot);
+	}
+	*total = tot;
+	return mb;
+}
 
 /* folder history for the back / forward arrows */
 static char hist[16][512];
@@ -40,6 +84,7 @@ static void _visit(const char* path)
 		memmove(hist[0], hist[1], sizeof(hist[0]) * 15);
 	snprintf(hist[hist_pos], sizeof(hist[0]), "%s", path);
 	hist_n = hist_pos + 1;
+	nv_list_enter();
 }
 
 static void _open(const char* path)
@@ -51,7 +96,24 @@ static void _open(const char* path)
 	act_sel = 0;
 }
 
+static void _date_fmt(time_t t, char* out, size_t size);
+
 static void _date(time_t t, char* out, size_t size)
+{
+	/* formatting dates is slow-ish: keep the last few hundred */
+	static struct { time_t t; char s[24]; } cache[256];
+	int slot = (unsigned)(t ^ (t >> 9)) & 255;
+	if (cache[slot].t == t && cache[slot].s[0])
+	{
+		snprintf(out, size, "%s", cache[slot].s);
+		return;
+	}
+	cache[slot].t = t;
+	_date_fmt(t, cache[slot].s, sizeof(cache[slot].s));
+	snprintf(out, size, "%s", cache[slot].s);
+}
+
+static void _date_fmt(time_t t, char* out, size_t size)
 {
 	time_t now = time(NULL);
 	struct tm tm_now = *localtime(&now);
@@ -130,7 +192,7 @@ static void _draw(void)
 	_breadcrumb(x + 126, y + 26, w - 700, a);
 
 	uint64_t total = 0;
-	int free_mb = nv_free_space_mb(nv_files_cwd(), &total);
+	int free_mb = _free_mb(&total);
 	if (free_mb >= 0)
 	{
 		snprintf(buf, sizeof(buf), "%.1f GB %s", free_mb / 1024.0, _("free"));
@@ -198,16 +260,29 @@ static void _draw(void)
 	SDL_Rect clip = { lx, ly, lwid, lh };
 	SDL_RenderSetClipRect(renderer, &clip);
 	int first = (int) scroll;
+
+	/* zebra rows, then the blue selection gliding over them */
+	for (int i = first; i < count && i <= first + visible + 1; i++)
+		if (i % 2)
+			nv_fill_round(lx + 12, ly + (int)((i - scroll) * rh), lwid - 24, rh - 3, 13, nv_alpha(0xFFFFFF06, a * nv_stagger(i - first)));
+	if (fabsf(hl_idx - sel) > visible + 2 || !apollo_config.doAni)
+		hl_idx = sel;
+	hl_idx = nv_spring(hl_idx * 100, sel * 100, 26) / 100.0f;
+	if (count)
+	{
+		float p = nv_press_t();
+		uint32_t hc = focus == 1 ? nv_mix(NV_FINDER, 0x5C8FFFFF, p) : 0x2F6FEB60;
+		nv_fill_round(lx + 12, ly + (int)((hl_idx - scroll) * rh), lwid - 24, rh - 3, 13, nv_alpha(hc, a));
+	}
+
 	for (int i = first; i < count && i <= first + visible + 1; i++)
 	{
 		nv_file_t* f = nv_files_get(i);
-		int ry2 = ly + (int)((i - scroll) * rh);
+		float st = nv_stagger(i - first);
+		float a0 = a;
+		a = a0 * st;
+		int ry2 = ly + (int)((i - scroll) * rh) + (int)((1 - st) * 18);
 		int on = (i == sel);
-
-		if (on)
-			nv_fill_round(lx + 12, ry2, lwid - 24, rh - 3, 13, nv_alpha(focus == 1 ? NV_FINDER : 0x2F6FEB60, a));
-		else if (i % 2)
-			nv_fill_round(lx + 12, ry2, lwid - 24, rh - 3, 13, nv_alpha(0xFFFFFF06, a));
 
 		if (f->marked)
 		{
@@ -228,6 +303,7 @@ static void _draw(void)
 			nv_tx(col_size, ry2 + 18, "\xE2\x80\x94", NV_PX_TINY, 0, mc);
 		_date(f->mtime, buf, sizeof(buf));
 		nv_tx(col_date, ry2 + 18, buf, NV_PX_TINY, 0, mc);
+		a = a0;
 	}
 	SDL_RenderSetClipRect(renderer, NULL);
 
@@ -268,7 +344,7 @@ static void _draw(void)
 		/* actions: 2 columns */
 		int ids[ACT_COUNT];
 		int n = nv_files_actions(sel, ids);
-		if (n > 10) n = 10;
+		if (n > 14) n = 14;
 		if (act_sel >= n) act_sel = n - 1;
 		int gy = ty + 84, gw = (pw - 9) / 2, gh = 51;
 		for (int i = 0; i < n; i++)
@@ -303,6 +379,15 @@ static void _draw(void)
 	else
 		snprintf(buf, sizeof(buf), "%d %s", count, _("items"));
 	nv_tx(x + 30, sy + 15, buf, NV_PX_TINY - 1, 0, nv_alpha(NV_MUTED, a));
+	if (pick_on)
+	{
+		snprintf(buf, sizeof(buf), "%s %s  \xC2\xB7  %d %s", _("Adding to"), nv_lib_name(pick_kind, pick_folder), pick_added, _("added"));
+		nv_fill_round(x + w / 2 - 330, y + 14, 660, 56, 28, nv_alpha(0xFF2D55E6, a));
+		nv_tx_c(x + w / 2, y + 27, buf, NV_PX_SMALL, 1, nv_alpha(0xFFFFFFFF, a));
+		nv_tx_r(x + w - 30, sy + 15, "\x10 Add    \x11 Select    \x12 Add selected / whole folder    \x13 Up    OPTIONS Done",
+			NV_PX_TINY - 1, 0, nv_alpha(0xFFD0E0FF, a));
+	}
+	else
 	nv_tx_r(x + w - 30, sy + 15, focus == 0 ? "\x10 Open    \xE2\x86\x92 Files    \x13 Home"
 		: focus == 2 ? "\x10 Do it    \xE2\x86\x90 Files    \x13 Back"
 		: "\x10 Open / Play    \x12 Actions    \x11 Select    R2 Paste    \xE2\x86\x92 Inspector    \x13 Up",
@@ -348,6 +433,66 @@ void nv_menu_files(void)
 
 	int count = nv_files_count();
 
+	if (pick_on && !ctx.open)
+	{
+		nv_file_t* f = count ? nv_files_get(sel) : NULL;
+
+		if (orbisPadGetButtonPressed(ORBIS_PAD_BUTTON_OPTIONS))
+		{
+			_pick_done();
+			return;
+		}
+		if (focus == 1 && f && !f->is_dir && orbisPadGetButtonPressed(ORBIS_PAD_BUTTON_CROSS))
+		{
+			char path[1024];
+			nv_press();
+			snprintf(path, sizeof(path), "%s%s", nv_files_cwd(), f->name);
+			if (nv_lib_kind_for(f->name) != pick_kind)
+				nv_toast(pick_kind == LIB_MUSIC ? _("That isn't a song - pick music files") : _("That isn't a video - pick video files"));
+			else if (nv_lib_add(pick_kind, pick_folder, path))
+			{
+				pick_added++;
+				nv_toast("%s %s", _("Added"), f->name);
+				if (sel < count - 1) sel++;
+			}
+			_draw();
+			return;
+		}
+		if (focus == 1 && orbisPadGetButtonPressed(ORBIS_PAD_BUTTON_TRIANGLE))
+		{
+			char path[1024];
+			int added = 0, marked = 0;
+			for (int i = 0; i < count; i++)
+			{
+				nv_file_t* m = nv_files_get(i);
+				if (!m->marked) continue;
+				marked++;
+				m->marked = 0;
+				if (!m->is_dir && nv_lib_kind_for(m->name) == pick_kind)
+				{
+					snprintf(path, sizeof(path), "%s%s", nv_files_cwd(), m->name);
+					added += nv_lib_add(pick_kind, pick_folder, path);
+				}
+				else if (m->is_dir)
+				{
+					snprintf(path, sizeof(path), "%s%s/", nv_files_cwd(), m->name);
+					added += nv_lib_add_folder(pick_kind, pick_folder, path);
+				}
+			}
+			if (!marked)
+				added = nv_lib_add_folder(pick_kind, pick_folder, nv_files_cwd());
+			pick_added += added;
+			nv_toast("%d %s", added, added == 1 ? _("file added") : _("files added"));
+			_draw();
+			return;
+		}
+		if (strcmp(nv_files_cwd(), "/") == 0 && orbisPadGetButtonPressed(ORBIS_PAD_BUTTON_CIRCLE))
+		{
+			_pick_done();
+			return;
+		}
+	}
+
 	if (ctx.open)
 	{
 		int r = nv_menu_input(&ctx);
@@ -384,7 +529,7 @@ void nv_menu_files(void)
 	{
 		int ids[ACT_COUNT];
 		int n = nv_files_actions(sel, ids);
-		if (n > 10) n = 10;
+		if (n > 14) n = 14;
 
 		if (orbisPadGetButtonHold(ORBIS_PAD_BUTTON_UP) && act_sel >= 2) act_sel -= 2;
 		else if (orbisPadGetButtonHold(ORBIS_PAD_BUTTON_DOWN) && act_sel + 2 < n) act_sel += 2;
@@ -432,6 +577,7 @@ void nv_menu_files(void)
 		else if (orbisPadGetButtonPressed(ORBIS_PAD_BUTTON_CROSS) && count)
 		{
 			nv_file_t* f = nv_files_get(sel);
+			nv_press();
 			if (f->is_dir)
 			{
 				nv_files_enter(sel);

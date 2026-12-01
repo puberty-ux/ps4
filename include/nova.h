@@ -73,6 +73,14 @@ float nv_screen_t(void);                       /* 0..1 enter progress */
 int   nv_screen_dy(void);                      /* slide offset for the enter animation */
 uint32_t nv_alpha(uint32_t rgba, float a);
 uint32_t nv_mix(uint32_t a, uint32_t b, float t);
+void  nv_list_enter(void);                     /* restart the row entrance animation */
+float nv_stagger(int i);                       /* 0..1 entrance of row i */
+void  nv_press(void);                          /* flash the selection (call on X) */
+float nv_press_t(void);
+float nv_time(void);                           /* seconds, for looping animations */
+extern int nv_live_wallpaper;
+void  nv_toast(const char* fmt, ...);          /* short message at the bottom */
+void  nv_toast_draw(void);
 
 /* ===================================================================== */
 /*  Drawing                                                               */
@@ -333,6 +341,13 @@ void nv_lib_free(char** paths, int count);
 int  nv_lib_save_copies(int kind, int i);           /* copy files into the PS4 */
 int  nv_lib_kind_for(const char* file);              /* LIB_MUSIC / LIB_VIDEOS / -1 */
 int  nv_lib_add_dialog(const char* path);            /* asks which folder */
+void nv_lib_scan(void);                               /* finds all songs and videos (background) */
+int  nv_lib_scanning(void);
+int  nv_lib_scanned(void);
+int  nv_lib_all_count(int kind);
+int  nv_lib_all_load(int kind, char*** paths);
+int  nv_lib_add_folder(int kind, int i, const char* dir);
+void nv_files_pick_begin(int kind, int folder);       /* Files in "add to Library folder" mode */
 
 /* ===================================================================== */
 /*  Network                                                               */
@@ -365,6 +380,7 @@ typedef struct
 	int web_port;
 	int bg_music;          /* keep music playing when leaving Now Playing */
 	int skip_seconds;
+	int live_bg;           /* moving background */
 	char last_game[16];
 } nv_config_t;
 

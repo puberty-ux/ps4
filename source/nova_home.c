@@ -5,6 +5,7 @@
  */
 #include <stdio.h>
 #include <string.h>
+#include <math.h>
 #include <mini18n.h>
 #include <orbis/Rtc.h>
 
@@ -41,6 +42,7 @@ void nv_home_input(void)
 		}
 		else if (orbisPadGetButtonPressed(ORBIS_PAD_BUTTON_CROSS))
 		{
+			nv_press();
 			if (home_sel != SEC_HOME)
 			{
 				nv_open_section(home_sel);
@@ -126,6 +128,7 @@ static void _draw_widgets(int x, int y, int w, int h, float a)
 	/* storage */
 	_widget(x, y, cw, h, _("Storage"), a);
 	float used = (free_mb >= 0 && total) ? 1.0f - (float) free_mb / total : 0;
+	used *= nv_stagger(4);
 	nv_ring(x + 24 + 63, y + 90 + 63, 63, 14, used, 0x7C9BFFFF, a);
 	snprintf(buf, sizeof(buf), "%d%%", (int)(used * 100 + 0.5f));
 	nv_tx_c(x + 24 + 63, y + 90 + 46, buf, NV_PX_SMALL, 1, nv_alpha(NV_TEXT, a));
@@ -201,7 +204,16 @@ int nv_draw_mini_player(int x, int y, int w, int h, float a)
 	if (dot && dot != title) *dot = 0;
 
 	nv_fill_round_vgrad(x, y + 6, 69, 69, 15, nv_alpha(0xFF6FAEFF, a), nv_alpha(0x7C3AEDFF, a));
-	nv_icon(NVI_MUSIC, x + 18, y + 24, 33, nv_alpha(0xFFFFFFFF, a));
+	{
+		/* dancing bars while music plays */
+		float t = nv_time();
+		for (int b = 0; b < 4; b++)
+		{
+			float v = nv_music_paused() ? 0.25f : 0.3f + 0.7f * fabsf(sinf(t * (4.2f + b * 1.3f) + b * 0.9f));
+			int bh = (int)(36 * v);
+			nv_fill_round(x + 14 + b * 11, y + 6 + 54 - bh, 7, bh, 3, nv_alpha(0xFFFFFFF0, a));
+		}
+	}
 	nv_tx_fit(x + 84, y + 8, w - 84, title, NV_PX_SMALL, 1, nv_alpha(NV_TEXT, a));
 	nv_tx_fit(x + 84, y + 42, w - 84, nv_music_folder(), NV_PX_TINY - 1, 0, nv_alpha(NV_MUTED, a));
 
@@ -287,12 +299,20 @@ void nv_home_draw(void)
 		nv_row_sel_snap(1);
 	}
 
+	static float pop[SEC_COUNT];
 	for (int i = 0; i < SEC_COUNT; i++)
 	{
 		const nv_section_t* s = nv_section(i);
 		int on = (i == home_sel);
-		nv_tile(s->icon, sx + 30, ry + i * row + 10, 42, s->c1, s->c2, 1.0f);
-		nv_tx(sx + 30 + 42 + 21, ry + i * row + 16, _(s->name), NV_PX_BODY - 1, on, on ? 0xFFFFFFFF : NV_TEXT2);
+		float st = nv_stagger(i);
+		pop[i] = apollo_config.doAni ? nv_spring(pop[i] * 100, (on && home_focus == 0) ? 100 : 0, 20) / 100.0f : (on && home_focus == 0);
+
+		/* the selected icon grows a little and its label slides right */
+		int ts = 42 + (int)(10 * pop[i]);
+		int ty = ry + i * row + 10 - (ts - 42) / 2 + (int)((1 - st) * 16);
+		nv_tile(s->icon, sx + 30 - (ts - 42) / 2, ty, ts, s->c1, s->c2, st);
+		nv_tx(sx + 30 + 42 + 21 + (int)(8 * pop[i]), ry + i * row + 16 + (int)((1 - st) * 16), _(s->name), NV_PX_BODY - 1, on,
+			nv_alpha(on ? 0xFFFFFFFF : NV_TEXT2, st));
 	}
 
 	nv_tx(sx + 30, sy + sh - 52, "Nova Vault " APOLLO_VERSION, NV_PX_TINY - 1, 0, NV_FAINT);

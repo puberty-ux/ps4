@@ -230,6 +230,7 @@ static int ui_weight = -1;       /* -1 = pick by size */
 static nv_glyph* glyphs = NULL;
 static int glyph_used = 0;
 static SDL_Texture* atlas = NULL;
+static u8* atlas_cpu = NULL;      /* alpha copy of the atlas, to build whole-line textures */
 static int pen_x = 0, pen_y = 0, row_h = 0;
 
 int TTFLoadUIFont(int weight, const char* path)
@@ -291,6 +292,8 @@ static int atlas_ready(void)
         return 0;
 
     SDL_SetTextureBlendMode(atlas, SDL_BLENDMODE_BLEND);
+    if (!atlas_cpu)
+        atlas_cpu = calloc(ATLAS_SZ, ATLAS_SZ);
     if (!glyphs)
         glyphs = calloc(GLYPH_SLOTS, sizeof(nv_glyph));
     atlas_reset();
@@ -399,6 +402,10 @@ static nv_glyph* get_glyph(u32 ch, int px, int wt)
     SDL_Rect r = { pen_x, pen_y, w, hgt };
     SDL_UpdateTexture(atlas, &r, buf, w * 4);
     free(buf);
+
+    if (atlas_cpu)
+        for (int y = 0; y < hgt; y++)
+            memcpy(atlas_cpu + (size_t)(pen_y + y) * ATLAS_SZ + pen_x, slot->bitmap.buffer + y * slot->bitmap.pitch, w);
 
     g->x = pen_x;
     g->y = pen_y;
@@ -530,4 +537,247 @@ int display_ttf_string(int posx, int posy, const char *string, u32 color, u32 bk
 int width_ttf_string(const char *string, int sw, int sh)
 {
     return display_ttf_string(0, 0, string, 0, 0, sw, sh, NULL);
+}
+
+
+/******************************************************************************************************************************************************/
+/* Whole-line text cache: each line of text is drawn once into its own texture and then shown with a single draw call per frame (instead of one     */
+/* draw per letter). This is what keeps lists smooth on the PS4.                                                                                      */
+/******************************************************************************************************************************************************/
+
+#define LINE_SLOTS 1024
+#define LINE_MAX_W 4096
+
+typedef struct
+{
+    u32 hash;
+    u16 sh;
+    u8  wt;
+    u8  used;
+    char* str;
+    SDL_Texture* tex;
+    int w, h, width, minx;
+    u32 last;
+} line_t;
+
+static line_t* lines = NULL;
+static int line_count = 0;
+static u32 line_frame = 0;
+
+void ttf_line_frame(void)
+{
+    line_frame++;
+
+    /* drop lines nobody drew for ~4 seconds once the cache gets big */
+    if (lines && line_count > LINE_SLOTS / 2 && (line_frame % 30) == 0)
+    {
+        for (int i = 0; i < LINE_SLOTS; i++)
+            if (lines[i].used && line_frame - lines[i].last > 240)
+            {
+                if (lines[i].tex) SDL_DestroyTexture(lines[i].tex);
+                free(lines[i].str);
+                lines[i].used = 2;       /* tombstone keeps probing chains intact */
+                lines[i].tex = NULL;
+                lines[i].str = NULL;
+                line_count--;
+            }
+    }
+}
+
+static u32 _hash(const char* s, int sh, int wt)
+{
+    u32 h = 2166136261u ^ (u32) sh * 16777619u ^ (u32) wt;
+    for (; *s; s++)
+        h = (h ^ (u8) *s) * 16777619u;
+    return h;
+}
+
+/* lays the string out; returns width, fills glyph list when given */
+static int _layout(const char* string, int px, int wt, int* minx, int* maxx)
+{
+    const u8* s = (const u8*) string;
+    int x = 0;
+    *minx = 0;
+    *maxx = 0;
+
+    while (*s)
+    {
+        u32 ch = next_utf8(&s);
+        if (ch == '\n' || ch == '\r' || ch < 32) ch = ' ';
+        nv_glyph* g = get_glyph(ch, px, wt);
+        if (g->ok != 1) g = get_glyph('?', px, wt);
+        if (g->ok != 1) continue;
+        if (x + g->left < *minx) *minx = x + g->left;
+        if (x + g->left + g->w > *maxx) *maxx = x + g->left + g->w;
+        x += g->adv;
+    }
+    if (x > *maxx) *maxx = x;
+    return x;
+}
+
+static line_t* _line_get(const char* string, int sh, int wt)
+{
+    u32 h = _hash(string, sh, wt);
+    line_t* free_slot = NULL;
+
+    if (!lines)
+    {
+        lines = calloc(LINE_SLOTS, sizeof(line_t));
+        if (!lines) return NULL;
+    }
+
+    for (int probe = 0; probe < LINE_SLOTS; probe++)
+    {
+        line_t* l = &lines[(h + probe) & (LINE_SLOTS - 1)];
+        if (l->used == 1)
+        {
+            if (l->hash == h && l->sh == sh && l->wt == wt && strcmp(l->str, string) == 0)
+            {
+                l->last = line_frame;
+                return l;
+            }
+            continue;
+        }
+        if (!free_slot) free_slot = l;
+        if (l->used == 0) break;
+    }
+
+    if (!free_slot || line_count >= LINE_SLOTS * 3 / 4)
+    {
+        /* full: clear everything and start again */
+        for (int i = 0; i < LINE_SLOTS; i++)
+        {
+            if (lines[i].tex) SDL_DestroyTexture(lines[i].tex);
+            free(lines[i].str);
+        }
+        memset(lines, 0, sizeof(line_t) * LINE_SLOTS);
+        line_count = 0;
+        free_slot = &lines[h & (LINE_SLOTS - 1)];
+    }
+
+    if (!atlas_ready() || !atlas_cpu)
+        return NULL;
+
+    int px = em_for(sh), minx, maxx;
+    int base = (sh * 78) / 100;
+    int width = _layout(string, px, wt, &minx, &maxx);
+    int w = maxx - minx + 2, hgt = sh + 6;
+    if (w > LINE_MAX_W) w = LINE_MAX_W;
+    if (w < 1) w = 1;
+
+    u32* buf = calloc((size_t) w * hgt, 4);
+    if (!buf) return NULL;
+
+    /* compose from the atlas copy (glyphs were rendered by _layout) */
+    const u8* s = (const u8*) string;
+    int x = -minx;
+    while (*s)
+    {
+        u32 ch = next_utf8(&s);
+        if (ch == '\n' || ch == '\r' || ch < 32) ch = ' ';
+        nv_glyph* g = get_glyph(ch, px, wt);
+        if (g->ok != 1) g = get_glyph('?', px, wt);
+        if (g->ok != 1) continue;
+
+        for (int gy = 0; gy < g->h; gy++)
+        {
+            int ty = base - g->top + gy;
+            if (ty < 0 || ty >= hgt) continue;
+            const u8* src = atlas_cpu + (size_t)(g->y + gy) * ATLAS_SZ + g->x;
+            u32* dst = buf + (size_t) ty * w;
+            for (int gx = 0; gx < g->w; gx++)
+            {
+                int tx = x + g->left + gx;
+                if (tx < 0 || tx >= w || !src[gx]) continue;
+                u32 a = (dst[tx] >> 24) + src[gx];
+                dst[tx] = ((a > 255 ? 255 : a) << 24) | 0x00FFFFFF;
+            }
+        }
+        x += g->adv;
+    }
+
+    SDL_Texture* tex = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STATIC, w, hgt);
+    if (!tex)
+    {
+        free(buf);
+        return NULL;
+    }
+    SDL_UpdateTexture(tex, NULL, buf, w * 4);
+    SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_BLEND);
+    free(buf);
+
+    if (free_slot->used == 2 || free_slot->used == 0)
+        line_count++;
+    free_slot->used = 1;
+    free_slot->hash = h;
+    free_slot->sh = sh;
+    free_slot->wt = wt;
+    free_slot->str = strdup(string);
+    free_slot->tex = tex;
+    free_slot->w = w;
+    free_slot->h = hgt;
+    free_slot->width = width;
+    free_slot->last = line_frame;
+    free_slot->minx = minx;     /* ink can start left of the pen */
+    return free_slot;
+}
+
+static int _plain(const char* s)
+{
+    for (; *s; s++)
+        if ((u8) *s < 32 && *s != '\n') return 0;
+    return 1;
+}
+
+/* draws one line (no button icons) with one draw call; returns the end x */
+int ttf_draw_line(int x, int y, const char* string, u32 color, int sh, int weight)
+{
+    int wt = weight >= 0 ? weight : (em_for(sh) >= 40);
+
+    if (!string[0])
+        return x;
+    if (!_plain(string))
+    {
+        int old = ui_weight;
+        ui_weight = wt;
+        int r = display_ttf_string(x, y, string, color, 0, sh, sh, NULL);
+        ui_weight = old;
+        return r;
+    }
+
+    line_t* l = _line_get(string, sh, wt);
+    if (!l)
+        return x;
+
+    if (color & 0xFF)
+    {
+        SDL_Rect dst = { Win_X_ttf + x + l->minx, Win_Y_ttf + y, l->w, l->h };
+        SDL_SetTextureColorMod(l->tex, RGBA_R(color), RGBA_G(color), RGBA_B(color));
+        SDL_SetTextureAlphaMod(l->tex, RGBA_A(color));
+        SDL_RenderCopy(renderer, l->tex, NULL, &dst);
+    }
+    return x + l->width;
+}
+
+int ttf_line_width(const char* string, int sh, int weight)
+{
+    int wt = weight >= 0 ? weight : (em_for(sh) >= 40);
+    int minx, maxx;
+
+    if (!string[0])
+        return 0;
+    if (!glyphs && !atlas_ready())
+        return 0;
+    if (_plain(string) && lines)
+    {
+        u32 h = _hash(string, sh, wt);
+        for (int probe = 0; probe < LINE_SLOTS; probe++)
+        {
+            line_t* l = &lines[(h + probe) & (LINE_SLOTS - 1)];
+            if (l->used == 0) break;
+            if (l->used == 1 && l->hash == h && l->sh == sh && l->wt == wt && strcmp(l->str, string) == 0)
+                return l->width;
+        }
+    }
+    return _layout(string, em_for(sh), wt, &minx, &maxx);
 }

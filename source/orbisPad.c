@@ -88,18 +88,44 @@ void orbisPadSetCurrentButtonsReleased(unsigned int buttons)
 	orbisPadConf.buttonsReleased=buttons;
 }
 
+/*
+ * Nova: responsive hold-to-repeat, per button.
+ * A press moves right away (even a very short tap), then after 280 ms the
+ * button repeats every 85 ms, speeding up to every 45 ms after a second.
+ */
+static unsigned int nv_down = 0, nv_edge = 0;
+static uint64_t nv_start[32], nv_last[32];
+
 bool orbisPadGetButtonHold(unsigned int filter)
 {
-	uint64_t time = timeInMilliseconds();
-	uint64_t delta = time - g_time;
+	uint64_t now = timeInMilliseconds();
+	int bit = __builtin_ctz(filter ? filter : 1);
 
-	if((orbisPadConf.buttonsHold&filter)==filter && delta > 150)
+	if ((nv_down & filter) != filter)
+		return 0;
+
+	if (nv_edge & filter)
 	{
-		g_time = time;
+		nv_edge &= ~filter;           /* only once per press */
+		nv_start[bit] = nv_last[bit] = now;
+		return 1;
+	}
+
+	uint64_t held = now - nv_start[bit];
+	uint64_t rate = held > 1200 ? 45 : 85;
+	if (held > 280 && now - nv_last[bit] >= rate)
+	{
+		nv_last[bit] = now;
 		return 1;
 	}
 
 	return 0;
+}
+
+/* Nova: is the button down right now (does not consume a press) */
+bool orbisPadIsDown(unsigned int filter)
+{
+	return (nv_down & filter) == filter;
 }
 
 bool orbisPadGetButtonPressed(unsigned int filter)
@@ -170,6 +196,10 @@ int orbisPadUpdate()
 			}
 		}
 		orbisPadConf.buttonsHold=actualButtons&lastButtons;
+
+		/* Nova: new presses are kept until a hold check uses them */
+		nv_edge = (nv_edge | (actualButtons & ~lastButtons)) & actualButtons;
+		nv_down = actualButtons;
 
 		return 0;
 	}

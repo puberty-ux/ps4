@@ -7,6 +7,10 @@ int TTFLoadFont(int set, const char * path, void * from_memory, int size_from_me
 int TTFLoadUIFont(int weight, const char* path);
 // -1 = by size (default), 0 = medium, 1 = semibold
 void ttf_set_weight(int weight);
+// Nova: whole-line cached text (one draw call per line)
+int ttf_draw_line(int x, int y, const char* string, u32 color, int sh, int weight);
+int ttf_line_width(const char* string, int sh, int weight);
+void ttf_line_frame(void);
 void TTFUnloadFont();
 
 void TTF_to_Bitmap(u8 chr, u8 * bitmap, short *w, short *h, short *y_correction);

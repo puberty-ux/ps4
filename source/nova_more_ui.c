@@ -282,7 +282,7 @@ void nv_menu_system(void)
 	{
 		if (orbisPadGetButtonPressed(ORBIS_PAD_BUTTON_LEFT) || orbisPadGetButtonPressed(ORBIS_PAD_BUTTON_RIGHT))
 		{
-			int m = (mode + (orbisPadGetButtonPressed(ORBIS_PAD_BUTTON_RIGHT) ? 1 : 2)) % 3;
+			int m = (mode + (orbisPadIsDown(ORBIS_PAD_BUTTON_RIGHT) ? 1 : 2)) % 3;
 			if (m == 0)
 				nv_fan_set_mode(0);
 			else if (show_dialog(DIALOG_TYPE_YESNO, "%s\n\n%s",

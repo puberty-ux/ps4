@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <math.h>
+#include <stdarg.h>
 #include <time.h>
 #include <mini18n.h>
 #include <SDL2/SDL.h>
@@ -43,6 +44,7 @@ extern DECLSPEC int SDLCALL SDL_RenderGeometry(SDL_Renderer* renderer, SDL_Textu
 static uint32_t nv_last_ticks = 0;
 static float nv_frame_dt = 1.0f / 60.0f;
 static uint32_t nv_enter_ticks = 0;
+int nv_live_wallpaper = 1;
 
 void nv_frame_begin(void)
 {
@@ -56,6 +58,45 @@ void nv_frame_begin(void)
 		nv_frame_dt = 1.0f / 60.0f;
 
 	nv_last_ticks = now;
+	ttf_line_frame();
+}
+
+/* list entrance: row i fades and slides in a little after row i-1 */
+static uint32_t nv_list_ticks = 0;
+
+void nv_list_enter(void)
+{
+	nv_list_ticks = SDL_GetTicks();
+}
+
+float nv_stagger(int i)
+{
+	if (!apollo_config.doAni)
+		return 1.0f;
+	if (i > 14) i = 14;
+	uint32_t start = nv_enter_ticks > nv_list_ticks ? nv_enter_ticks : nv_list_ticks;
+	float t = ((int)(SDL_GetTicks() - start) - i * 28) / 220.0f;
+	if (t <= 0) return 0;
+	return nv_ease_out(t);
+}
+
+/* short flash on the selection after pressing X */
+static uint32_t nv_press_ticks = 0;
+
+void nv_press(void)
+{
+	nv_press_ticks = SDL_GetTicks();
+}
+
+float nv_press_t(void)
+{
+	uint32_t d = SDL_GetTicks() - nv_press_ticks;
+	return d > 220 ? 0.0f : 1.0f - d / 220.0f;
+}
+
+float nv_time(void)
+{
+	return SDL_GetTicks() / 1000.0f;
 }
 
 float nv_dt(void)
@@ -93,7 +134,7 @@ float nv_screen_t(void)
 	if (!apollo_config.doAni)
 		return 1.0f;
 
-	float t = (SDL_GetTicks() - nv_enter_ticks) / 260.0f;
+	float t = (SDL_GetTicks() - nv_enter_ticks) / 230.0f;
 	return nv_ease_out(t);
 }
 
@@ -367,11 +408,26 @@ void nv_ring(int cx, int cy, int r, int thick, float frac, uint32_t rgba, float 
 	}
 }
 
+#define NV_SW_KEYS 64
+static struct { int x, y; float k; } nv_sw[NV_SW_KEYS];
+
 void nv_switch(int x, int y, int on, float a)
 {
-	nv_fill_round(x, y, 69, 42, 21, nv_alpha(on ? NV_GREEN : 0xFFFFFF38, a));
-	nv_fill_circle(on ? x + 69 - 21 : x + 21, y + 21, 16, nv_alpha(0x00000030, a));
-	nv_fill_circle(on ? x + 69 - 21 : x + 21, y + 21, 15, nv_alpha(0xFFFFFFFF, a));
+	/* the knob slides and the track fades to green */
+	int slot = ((unsigned)(x * 31 + y * 17)) % NV_SW_KEYS;
+	if (nv_sw[slot].x != x || nv_sw[slot].y != y)
+	{
+		nv_sw[slot].x = x;
+		nv_sw[slot].y = y;
+		nv_sw[slot].k = on;
+	}
+	nv_sw[slot].k = apollo_config.doAni ? nv_spring(nv_sw[slot].k * 100, on * 100, 24) / 100.0f : on;
+	float k = nv_sw[slot].k;
+
+	nv_fill_round(x, y, 69, 42, 21, nv_alpha(nv_mix(0xFFFFFF38, NV_GREEN, k), a));
+	int kx = x + 21 + (int)(27 * k);
+	nv_fill_circle(kx, y + 22, 16, nv_alpha(0x00000030, a));
+	nv_fill_circle(kx, y + 21, 15, nv_alpha(0xFFFFFFFF, a));
 }
 
 /* selection that glides between rows; one per key */
@@ -399,13 +455,140 @@ void nv_row_sel(int key, int x, int y, int w, int h, int r, float a)
 	nv_hl[key].h = nv_spring(nv_hl[key].h, h, 22);
 
 	int hx = nv_hl[key].x, hy = nv_hl[key].y, hw = nv_hl[key].w, hh = nv_hl[key].h;
-	nv_fill_round(hx, hy, hw, hh, r, nv_alpha(NV_SEL, a));
+	float p = nv_press_t();
+	if (p > 0)
+	{
+		int g = (int)(p * 6);
+		hx -= g / 2; hy -= g / 2; hw += g; hh += g;
+	}
+	nv_fill_round(hx, hy, hw, hh, r, nv_alpha(nv_mix(NV_SEL, 0xFFFFFF59, p), a));
 	nv_stroke_round(hx, hy, hw, hh, r, 2, nv_alpha(NV_SEL_LINE, a));
 }
 
+/* ---------- living wallpaper: drifting colour glows and twinkling stars ---------- */
+
+static SDL_Texture* glow_tex = NULL;
+
+static void _make_glow(void)
+{
+	const int n = 256;
+	uint32_t* px = malloc(n * n * 4);
+	if (!px) return;
+
+	for (int y = 0; y < n; y++)
+		for (int x = 0; x < n; x++)
+		{
+			float dx = (x - n / 2 + 0.5f) / (n / 2), dy = (y - n / 2 + 0.5f) / (n / 2);
+			float d = sqrtf(dx * dx + dy * dy);
+			float v = d >= 1 ? 0 : (1 - d) * (1 - d);       /* soft falloff */
+			px[y * n + x] = ((uint32_t)(v * 255) << 24) | 0x00FFFFFF;
+		}
+
+	glow_tex = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STATIC, n, n);
+	if (glow_tex)
+	{
+		SDL_UpdateTexture(glow_tex, NULL, px, n * 4);
+		SDL_SetTextureBlendMode(glow_tex, SDL_BLENDMODE_BLEND);
+	}
+	free(px);
+}
+
+static void _glow(float cx, float cy, float r, uint32_t rgb, float alpha)
+{
+	SDL_Rect d = { (int)(cx - r), (int)(cy - r), (int)(r * 2), (int)(r * 2) };
+	SDL_SetTextureColorMod(glow_tex, (rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF);
+	SDL_SetTextureAlphaMod(glow_tex, (uint8_t)(alpha * 255));
+	SDL_RenderCopy(renderer, glow_tex, NULL, &d);
+}
+
+#define STARS 90
+
 void nv_wallpaper(void)
 {
-	DrawBackgroundTexture(0, 0xFF);
+	static float sx[STARS], sy[STARS], ss[STARS], sp[STARS], sv[STARS];
+	static int stars_ready = 0;
+
+	if (!nv_live_wallpaper)
+	{
+		DrawBackgroundTexture(0, 0xFF);
+		return;
+	}
+
+	if (!glow_tex)
+		_make_glow();
+
+	float t = nv_time();
+
+	SDL_SetRenderDrawColor(renderer, 0x0B, 0x0E, 0x1A, 0xFF);
+	SDL_RenderClear(renderer);
+
+	if (glow_tex)
+	{
+		/* slow Lissajous drift, 40-90 s loops */
+		_glow(1650 + 160 * sinf(t * 0.071f), -40 + 120 * cosf(t * 0.053f), 980, 0x5878FF, 0.50f);
+		_glow(330 + 220 * cosf(t * 0.047f), 1140 + 90 * sinf(t * 0.083f), 900, 0xAA5AE6, 0.42f);
+		_glow(1150 + 260 * sinf(t * 0.039f + 1.7f), 900 + 110 * cosf(t * 0.061f), 700, 0x14AABE, 0.22f);
+		_glow(700 + 300 * cosf(t * 0.031f + 0.6f), 260 + 140 * sinf(t * 0.044f), 520, 0x7C5CFF, 0.16f + 0.05f * sinf(t * 0.5f));
+	}
+
+	if (!stars_ready)
+	{
+		srand(4242);
+		for (int i = 0; i < STARS; i++)
+		{
+			sx[i] = rand() % SCREEN_WIDTH;
+			sy[i] = rand() % SCREEN_HEIGHT;
+			ss[i] = 1.5f + (rand() % 100) / 60.0f;
+			sp[i] = (rand() % 628) / 100.0f;
+			sv[i] = 0.4f + (rand() % 100) / 90.0f;
+		}
+		srand(SDL_GetTicks());
+		stars_ready = 1;
+	}
+
+	/* all stars in one draw call */
+	SDL_Vertex v[STARS * 4];
+	int idx[STARS * 6];
+	for (int i = 0; i < STARS; i++)
+	{
+		float x = fmodf(sx[i] + t * 4.0f * sv[i], SCREEN_WIDTH);
+		float y = sy[i];
+		float a = 0.25f + 0.45f * (0.5f + 0.5f * sinf(t * sv[i] * 1.6f + sp[i]));
+		float r = ss[i];
+		SDL_Color c = { 0xFF, 0xFF, 0xFF, (uint8_t)(a * 200) };
+		for (int k = 0; k < 4; k++)
+		{
+			v[i * 4 + k].color = c;
+			v[i * 4 + k].tex_coord.x = v[i * 4 + k].tex_coord.y = 0;
+		}
+		v[i * 4 + 0].position.x = x - r; v[i * 4 + 0].position.y = y;
+		v[i * 4 + 1].position.x = x;     v[i * 4 + 1].position.y = y - r;
+		v[i * 4 + 2].position.x = x + r; v[i * 4 + 2].position.y = y;
+		v[i * 4 + 3].position.x = x;     v[i * 4 + 3].position.y = y + r;
+		idx[i * 6 + 0] = i * 4; idx[i * 6 + 1] = i * 4 + 1; idx[i * 6 + 2] = i * 4 + 2;
+		idx[i * 6 + 3] = i * 4; idx[i * 6 + 4] = i * 4 + 2; idx[i * 6 + 5] = i * 4 + 3;
+	}
+	SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+	SDL_RenderGeometry(renderer, NULL, v, STARS * 4, idx, STARS * 6);
+
+	/* a shooting star every ~14 s */
+	float cyc = fmodf(t, 14.0f);
+	if (cyc < 0.9f)
+	{
+		float k = cyc / 0.9f;
+		int seed = (int)(t / 14.0f);
+		float x0 = 300 + (seed * 397) % 1300, y0 = 60 + (seed * 211) % 300;
+		float hx = x0 + k * 520, hy = y0 + k * 210;
+		float a = sinf(k * NV_PI);
+		SDL_Vertex tr[3];
+		SDL_Color head = { 0xFF, 0xFF, 0xFF, (uint8_t)(a * 220) }, tail = { 0x9E, 0xC1, 0xFF, 0 };
+		tr[0].position.x = hx; tr[0].position.y = hy; tr[0].color = head;
+		tr[1].position.x = hx - 220; tr[1].position.y = hy - 90; tr[1].color = tail;
+		tr[2].position.x = hx - 214; tr[2].position.y = hy - 96; tr[2].color = tail;
+		for (int k2 = 0; k2 < 3; k2++) tr[k2].tex_coord.x = tr[k2].tex_coord.y = 0;
+		SDL_RenderGeometry(renderer, NULL, tr, 3, NULL, 0);
+		nv_fill_circle(hx, hy, 3, (uint32_t)(0xFFFFFF00 | (uint8_t)(a * 230)));
+	}
 }
 
 /* ===================================================================== */
@@ -420,12 +603,25 @@ static int _line_h(int px)
 	return (px * 4 + 2) / 3;
 }
 
+static int _plain_text(const char* s)
+{
+	for (; *s; s++)
+		if ((unsigned char) *s < 32 && *s != '\n') return 0;
+	return 1;
+}
+
 int nv_tx(int x, int y, const char* s, int px, int bold, uint32_t rgba)
 {
 	if (!s || !*s || !(rgba & 0xFF))
 		return x;
 
 	int sh = _line_h(px);
+
+	/* plain text: one cached texture per line, one draw call */
+	if (_plain_text(s))
+		return ttf_draw_line(x, y, s, rgba, sh, bold ? 1 : 0);
+
+	/* text with controller button icons */
 	SetFontSize(px, sh - 4);
 	SetFontColor(rgba, 0);
 	ttf_set_weight(bold ? 1 : 0);
@@ -440,6 +636,9 @@ int nv_tx_w(const char* s, int px, int bold)
 		return 0;
 
 	int sh = _line_h(px);
+	if (_plain_text(s))
+		return ttf_line_width(s, sh, bold ? 1 : 0);
+
 	SetFontSize(px, sh - 4);
 	ttf_set_weight(bold ? 1 : 0);
 	int w = display_ttf_string(0, 0, s, 0, 0, px, sh, &skip_icon);
@@ -457,12 +656,37 @@ int nv_tx_c(int cx, int y, const char* s, int px, int bold, uint32_t rgba)
 	return nv_tx(cx - nv_tx_w(s, px, bold) / 2, y, s, px, bold, rgba);
 }
 
+#define FIT_SLOTS 512
+static struct { uint32_t h; int maxw, px, bold, len; } fit_cache[FIT_SLOTS];
+
 void nv_tx_fit(int x, int y, int maxw, const char* s, int px, int bold, uint32_t rgba)
 {
 	char tmp[300];
 
 	if (!s || !*s)
 		return;
+
+	/* remember where long strings were cut, so it is worked out once */
+	uint32_t h = 2166136261u;
+	for (const char* p = s; *p; p++) h = (h ^ (unsigned char) *p) * 16777619u;
+	int slot = (h ^ (uint32_t) maxw * 31 ^ (uint32_t) px * 7 ^ bold) % FIT_SLOTS;
+	if (fit_cache[slot].h == h && fit_cache[slot].maxw == maxw && fit_cache[slot].px == px && fit_cache[slot].bold == bold)
+	{
+		int len = fit_cache[slot].len;
+		if (len < 0)
+			nv_tx(x, y, s, px, bold, rgba);
+		else
+		{
+			snprintf(tmp, sizeof(tmp), "%.*s\xE2\x80\xA6", len, s);
+			nv_tx(x, y, tmp, px, bold, rgba);
+		}
+		return;
+	}
+	fit_cache[slot].h = h;
+	fit_cache[slot].maxw = maxw;
+	fit_cache[slot].px = px;
+	fit_cache[slot].bold = bold;
+	fit_cache[slot].len = -1;
 
 	if (nv_tx_w(s, px, bold) <= maxw)
 	{
@@ -484,6 +708,7 @@ void nv_tx_fit(int x, int y, int maxw, const char* s, int px, int bold, uint32_t
 	}
 	while (lo > 0 && (s[lo] & 0xC0) == 0x80) lo--;
 	while (lo > 0 && s[lo - 1] == ' ') lo--;
+	fit_cache[slot].len = lo;
 	snprintf(tmp, sizeof(tmp), "%.*s\xE2\x80\xA6", lo, s);
 	nv_tx(x, y, tmp, px, bold, rgba);
 }
@@ -615,23 +840,49 @@ int nv_button_danger(int x, int y, const char* label, int icon, int focused, flo
 	return _button(x, y, label, icon, focused, 1, a);
 }
 
+#define NV_TAB_KEYS 16
+static struct { int x, y; float px, pw; } nv_tb[NV_TAB_KEYS];
+
 int nv_tabs(int x, int y, const char* const* names, int n, int sel, int focused, float a)
 {
-	int w = 12;
-	for (int i = 0; i < n; i++)
-		w += nv_tx_w(names[i], NV_PX_SMALL, 1) + 54;
-
-	if (focused)
-		nv_stroke_round(x - 5, y - 5, w + 10, 63 + 10, 23, 3, nv_alpha(0xFFFFFF66, a));
-	nv_fill_round(x, y, w, 63, 18, nv_alpha(0x00000040, a));
-
-	int tx = x + 6;
+	int w = 12, tx = x + 6, selx = tx, selw = 0;
 	for (int i = 0; i < n; i++)
 	{
 		int tw = nv_tx_w(names[i], NV_PX_SMALL, 1) + 54;
-		if (i == sel)
-			nv_fill_round(tx, y + 6, tw, 51, 14, nv_alpha(0xFFFFFFFF, a));
-		nv_tx(tx + 27, y + 17, names[i], NV_PX_SMALL, 1, nv_alpha(i == sel ? NV_INK : NV_TEXT2, a));
+		if (i == sel) { selx = tx; selw = tw; }
+		tx += tw;
+		w += tw;
+	}
+
+	/* the white pill slides to the selected tab */
+	int slot = ((unsigned)(x * 13 + y * 7)) % NV_TAB_KEYS;
+	if (nv_tb[slot].x != x || nv_tb[slot].y != y || !apollo_config.doAni)
+	{
+		nv_tb[slot].x = x;
+		nv_tb[slot].y = y;
+		nv_tb[slot].px = selx;
+		nv_tb[slot].pw = selw;
+	}
+	nv_tb[slot].px = nv_spring(nv_tb[slot].px, selx, 26);
+	nv_tb[slot].pw = nv_spring(nv_tb[slot].pw, selw, 26);
+
+	if (focused)
+	{
+		float pulse = 0.55f + 0.25f * sinf(nv_time() * 5.0f);
+		nv_stroke_round(x - 5, y - 5, w + 10, 63 + 10, 23, 3, nv_alpha(0xFFFFFFFF, a * pulse));
+	}
+	nv_fill_round(x, y, w, 63, 18, nv_alpha(0x00000040, a));
+	nv_fill_round((int) nv_tb[slot].px, y + 6, (int) nv_tb[slot].pw, 51, 14, nv_alpha(0xFFFFFFFF, a));
+
+	tx = x + 6;
+	for (int i = 0; i < n; i++)
+	{
+		int tw = nv_tx_w(names[i], NV_PX_SMALL, 1) + 54;
+		/* text turns dark while the pill is under it */
+		float over = 1.0f - fabsf((tx + tw / 2) - (nv_tb[slot].px + nv_tb[slot].pw / 2)) / (tw * 0.6f);
+		if (over < 0) over = 0;
+		if (over > 1) over = 1;
+		nv_tx(tx + 27, y + 17, names[i], NV_PX_SMALL, 1, nv_alpha(nv_mix(NV_TEXT2, NV_INK, over), a));
 		tx += tw;
 	}
 	return w;
@@ -899,6 +1150,39 @@ void nv_menu_draw(nv_menu_t* m, int x, int y)
 			nv_icon(m->icons[i], x + 30, ry + i * row + 14, 27, nv_alpha(c, a));
 		nv_tx(x + 78, ry + i * row + 13, m->labels[i], NV_PX_BODY - 1, i == m->sel, nv_alpha(c, a));
 	}
+}
+
+/* ---------- toast: a short message that slides up and fades ---------- */
+
+static char toast_text[200] = "";
+static uint32_t toast_ticks = 0;
+
+void nv_toast(const char* fmt, ...)
+{
+	va_list ap;
+	va_start(ap, fmt);
+	vsnprintf(toast_text, sizeof(toast_text), fmt, ap);
+	va_end(ap);
+	toast_ticks = SDL_GetTicks();
+}
+
+void nv_toast_draw(void)
+{
+	uint32_t d = SDL_GetTicks() - toast_ticks;
+	if (!toast_text[0] || d > 2200)
+		return;
+
+	float a = d < 200 ? d / 200.0f : d > 1800 ? (2200 - d) / 400.0f : 1.0f;
+	float k = nv_ease_out(d / 300.0f);
+	int w = nv_tx_w(toast_text, NV_PX_SMALL, 1) + 108;
+	int x = (SCREEN_WIDTH - w) / 2, y = NV_BOTTOM - 120 + (int)((1 - k) * 30);
+
+	nv_shadow(x, y, w, 72, 36, a);
+	nv_fill_round(x, y, w, 72, 36, nv_alpha(0x262B42F5, a));
+	nv_stroke_round(x, y, w, 72, 36, 2, nv_alpha(0xFFFFFF26, a));
+	nv_fill_circle(x + 42, y + 36, 18, nv_alpha(NV_GREEN, a));
+	nv_icon(NVI_CHECK, x + 30, y + 24, 24, nv_alpha(0xFFFFFFFF, a));
+	nv_tx(x + 78, y + 21, toast_text, NV_PX_SMALL, 1, nv_alpha(NV_TEXT, a));
 }
 
 /* blocking picker sheet (used from actions that run outside a screen) */

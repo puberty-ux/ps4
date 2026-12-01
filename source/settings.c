@@ -33,9 +33,19 @@ static void server_callback(int sel);
 static void ftp_url_callback(int sel);
 
 static const char * skip_opt[] = {"5 s", "10 s", "15 s", "30 s", NULL};
-static uint8_t nv_bg_music = 1, nv_skip = 1;
+static uint8_t nv_bg_music = 1, nv_skip = 1, nv_live_bg = 1;
+
+static void nv_live_callback(int sel);
 
 static void nv_bg_callback(int sel);
+static void nv_live_callback(int sel)
+{
+	nv_live_bg = !sel;
+	nv_live_wallpaper = nv_live_bg;
+	nv_cfg.live_bg = nv_live_bg;
+	nv_config_save();
+}
+
 static void nv_skip_callback(int sel);
 static void nv_ftp_port_callback(int sel);
 static void nv_web_port_callback(int sel);
@@ -46,6 +56,9 @@ menu_option_t menu_options[] = {
 	{ .name = _i18n("Animations"), .type = APP_OPTION_BOOL, .spacer = 1,
 		.value = &apollo_config.doAni, .callback = ani_callback,
 		.help = _i18n("Smooth slides and fades between screens") },
+	{ .name = _i18n("Moving background"), .type = APP_OPTION_BOOL,
+		.value = &nv_live_bg, .callback = nv_live_callback,
+		.help = _i18n("Drifting colour glows and twinkling stars behind everything") },
 	{ .name = _i18n("Menu music"), .type = APP_OPTION_BOOL,
 		.value = &apollo_config.music, .callback = music_callback,
 		.help = _i18n("Quiet chiptune behind the menus. Stops while your own music plays") },
@@ -154,6 +167,8 @@ static void nv_about_callback(int sel)
 void nv_settings_sync(void)
 {
 	nv_bg_music = nv_cfg.bg_music ? 1 : 0;
+	nv_live_bg = nv_cfg.live_bg ? 1 : 0;
+	nv_live_wallpaper = nv_live_bg;
 	nv_skip = nv_cfg.skip_seconds <= 5 ? 0 : nv_cfg.skip_seconds <= 10 ? 1 : nv_cfg.skip_seconds <= 15 ? 2 : 3;
 }
 

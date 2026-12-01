@@ -29,6 +29,7 @@ static float scroll = 0;
 static int focus = 0;           /* 0 list, 1 detail */
 static int tab = TAB_CHEATS;
 static int row = 0;             /* selected row inside the tab; rows then buttons */
+static int on_tabs = 0;         /* focus on the Cheats / Saves / Info tab bar */
 static int btn = 0;
 static int on_buttons = 0;
 static float drow_scroll = 0;
@@ -70,28 +71,53 @@ nv_game_t* nv_games_last(void)
 	return nv_game(0);
 }
 
+int nv_load_texture(const char* path, png_texture* out);
+
+/* game icons: decoded only once the selection rests for a moment, and the
+ * last dozen are kept, so scrolling through games never stutters */
+#define ICON_CACHE 12
+static struct { char tid[16]; png_texture tex; uint32_t used; int tried; } icons[ICON_CACHE];
+
 png_texture* nv_game_icon_tex(const nv_game_t* g)
 {
-	static char loaded[16] = "";
+	static char want[16] = "";
+	static uint32_t want_since = 0;
 	char path[256];
 
 	if (!g)
 		return NULL;
 
-	if (strcmp(loaded, g->title_id) != 0)
-	{
-		snprintf(loaded, sizeof(loaded), "%s", g->title_id);
-		if (menu_textures[nv_gameicon_index].texture)
+	for (int i = 0; i < ICON_CACHE; i++)
+		if (icons[i].tried && strcmp(icons[i].tid, g->title_id) == 0)
 		{
-			SDL_DestroyTexture(menu_textures[nv_gameicon_index].texture);
-			menu_textures[nv_gameicon_index].texture = NULL;
+			icons[i].used = SDL_GetTicks();
+			return icons[i].tex.texture ? &icons[i].tex : NULL;
 		}
-		menu_textures[nv_gameicon_index].size = 0;
-		if (nv_game_icon_path(g, path, sizeof(path)) && !LoadMenuTexture(path, nv_gameicon_index))
-			menu_textures[nv_gameicon_index].texture = NULL;
-	}
 
-	return menu_textures[nv_gameicon_index].texture ? &menu_textures[nv_gameicon_index] : NULL;
+	if (strcmp(want, g->title_id))
+	{
+		snprintf(want, sizeof(want), "%s", g->title_id);
+		want_since = SDL_GetTicks();
+		return NULL;
+	}
+	if (SDL_GetTicks() - want_since < 160)
+		return NULL;
+
+	/* load into the least recently used slot */
+	int lru = 0;
+	for (int i = 1; i < ICON_CACHE; i++)
+		if (icons[i].used < icons[lru].used)
+			lru = i;
+	if (icons[lru].tex.texture)
+		SDL_DestroyTexture(icons[lru].tex.texture);
+	memset(&icons[lru], 0, sizeof(icons[lru]));
+	snprintf(icons[lru].tid, sizeof(icons[lru].tid), "%s", g->title_id);
+	icons[lru].tried = 1;
+	icons[lru].used = SDL_GetTicks();
+	if (nv_game_icon_path(g, path, sizeof(path)))
+		nv_load_texture(path, &icons[lru].tex);
+
+	return icons[lru].tex.texture ? &icons[lru].tex : NULL;
 }
 
 static void _remember(const nv_game_t* g)
@@ -367,7 +393,7 @@ static void _press_row(nv_game_t* g, int r)
 			if (nv_cheats_toggle(g))
 			{
 				mods_for = -1;
-				notify_popup(NOTIFICATION_ICON_DEFAULT, "%s: %s", g->name, g->cheat_state == 1 ? _("cheats on") : _("cheats off"));
+				nv_toast("%s: %s", g->name, g->cheat_state == 1 ? _("cheats on") : _("cheats off"));
 			}
 			else
 				show_message(_("Can't change the cheat file."));
@@ -454,7 +480,10 @@ static void _draw_list(float a, int dy)
 	for (int i = first; i < count && i <= first + visible + 1; i++)
 	{
 		nv_game_t* g = nv_game(i);
-		int ry = ly + (int)((i - scroll) * rh);
+		float st = nv_stagger(i - first);
+		float a0 = a;
+		a = a0 * st;
+		int ry = ly + (int)((i - scroll) * rh) + (int)((1 - st) * 18);
 
 		_game_tile(g, x + 30, ry + 12, 63, a);
 		nv_tx_fit(x + 30 + 63 + 18, ry + 14, w - 180, g->name, NV_PX_SMALL + 1, 1, nv_alpha(NV_TEXT, a));
@@ -462,6 +491,7 @@ static void _draw_list(float a, int dy)
 		nv_tx(x + 30 + 63 + 18, ry + 48, buf, NV_PX_CAPS + 1, 0, nv_alpha(NV_MUTED, a));
 		if (g->cheat_state)
 			nv_fill_circle(x + w - 42, ry + 42, 6, nv_alpha(g->cheat_state == 1 ? NV_WARN : NV_FAINT, a));
+		a = a0;
 	}
 	SDL_RenderSetClipRect(renderer, NULL);
 }
@@ -494,7 +524,7 @@ static void _draw_detail(nv_game_t* g, float a, int dy)
 	snprintf(buf, sizeof(buf), "%s \xC2\xB7 %s %s \xC2\xB7 %d %s", g->title_id, _("installed version"), g->app_ver, g->save_count, _("saves"));
 	nv_tx_fit(x + 33 + 144 + 27, y + 112, w - 260, buf, NV_PX_SMALL, 0, nv_alpha(NV_MUTED, a));
 
-	nv_tabs(x + 33, y + 204, tab_names, TAB_COUNT, tab, 0, a);
+	nv_tabs(x + 33, y + 204, tab_names, TAB_COUNT, tab, focus == 1 && on_tabs, a);
 	nv_tx_r(x + w - 33, y + 222, "L1 / R1", NV_PX_TINY, 0, nv_alpha(NV_FAINT, a));
 
 	int cy = y + 300, ch = h - 300 - 120;
@@ -502,7 +532,7 @@ static void _draw_detail(nv_game_t* g, float a, int dy)
 	const char* blabels[4];
 	int bicons[4];
 	int nb = _buttons(g, blabels, bicons);
-	int rsel = (focus == 1 && !on_buttons) ? row : -1;
+	int rsel = (focus == 1 && !on_buttons && !on_tabs) ? row : -1;
 
 	if (tab == TAB_CHEATS)
 	{
@@ -642,18 +672,42 @@ void nv_menu_games(void)
 		return;
 	}
 
+	int new_tab = -1;
 	if (orbisPadGetButtonPressed(ORBIS_PAD_BUTTON_L1))
-	{
-		tab = (tab + TAB_COUNT - 1) % TAB_COUNT;
-		row = btn = on_buttons = 0;
-		drow_scroll = 0;
-	}
+		new_tab = (tab + TAB_COUNT - 1) % TAB_COUNT;
 	else if (orbisPadGetButtonPressed(ORBIS_PAD_BUTTON_R1))
+		new_tab = (tab + 1) % TAB_COUNT;
+	else if (focus == 1 && on_tabs)
 	{
-		tab = (tab + 1) % TAB_COUNT;
+		if (orbisPadGetButtonHold(ORBIS_PAD_BUTTON_LEFT))
+		{
+			if (tab > 0) new_tab = tab - 1;
+			else { focus = 0; on_tabs = 0; }
+		}
+		else if (orbisPadGetButtonHold(ORBIS_PAD_BUTTON_RIGHT) && tab < TAB_COUNT - 1)
+			new_tab = tab + 1;
+		else if (orbisPadGetButtonHold(ORBIS_PAD_BUTTON_DOWN) || orbisPadGetButtonPressed(ORBIS_PAD_BUTTON_CROSS))
+		{
+			on_tabs = 0;
+			row = btn = 0;
+			on_buttons = (rows == 0);
+		}
+		else if (orbisPadGetButtonPressed(ORBIS_PAD_BUTTON_CIRCLE))
+		{
+			focus = 0;
+			on_tabs = 0;
+		}
+	}
+
+	if (new_tab >= 0)
+	{
+		tab = new_tab;
 		row = btn = on_buttons = 0;
 		drow_scroll = 0;
+		nv_list_enter();
 	}
+	else if (focus == 1 && on_tabs)
+		(void) 0;
 	else if (focus == 0)
 	{
 		if (orbisPadGetButtonHold(ORBIS_PAD_BUTTON_UP) && count)
@@ -664,7 +718,9 @@ void nv_menu_games(void)
 		{
 			focus = 1;
 			row = btn = 0;
+			on_tabs = 0;
 			on_buttons = (rows == 0);
+			nv_press();
 			_remember(g);
 		}
 		else if (orbisPadGetButtonPressed(ORBIS_PAD_BUTTON_SQUARE))
@@ -691,10 +747,11 @@ void nv_menu_games(void)
 			}
 			else if (orbisPadGetButtonHold(ORBIS_PAD_BUTTON_RIGHT) && btn < nb - 1)
 				btn++;
-			else if (orbisPadGetButtonPressed(ORBIS_PAD_BUTTON_UP) && rows)
+			else if (orbisPadGetButtonHold(ORBIS_PAD_BUTTON_UP))
 			{
 				on_buttons = 0;
-				row = rows - 1;
+				if (rows) row = rows - 1;
+				else on_tabs = 1;
 			}
 			else if (orbisPadGetButtonPressed(ORBIS_PAD_BUTTON_CROSS))
 			{
@@ -707,6 +764,7 @@ void nv_menu_games(void)
 			if (orbisPadGetButtonHold(ORBIS_PAD_BUTTON_UP))
 			{
 				if (row > 0) row--;
+				else on_tabs = 1;
 			}
 			else if (orbisPadGetButtonHold(ORBIS_PAD_BUTTON_DOWN))
 			{
@@ -717,6 +775,7 @@ void nv_menu_games(void)
 				focus = 0;
 			else if (orbisPadGetButtonPressed(ORBIS_PAD_BUTTON_CROSS))
 			{
+				nv_press();
 				_press_row(g, row);
 				if (menu_id != MENU_NOVA_GAMES) return;
 			}

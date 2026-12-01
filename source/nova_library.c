@@ -401,6 +401,156 @@ int nv_lib_add_dialog(const char* path)
 
 	nv_lib_last_kind = kind;
 	nv_lib_last_index = idx;
-	notify_popup(NOTIFICATION_ICON_DEFAULT, "%s %s", _("Added to"), names[kind][idx]);
+	nv_toast("%s %s", _("Added to"), names[kind][idx]);
 	return 1;
+}
+
+/* ===================================================================== */
+/*  "All songs" / "All videos": scans USB drives and Nova's folders       */
+/* ===================================================================== */
+
+#include <pthread.h>
+
+#define SCAN_MAX 4000
+
+static char** all_items[LIB_KINDS];
+static int all_n[LIB_KINDS];
+static volatile int scan_busy = 0;
+static int scan_done = 0;
+static pthread_mutex_t scan_lock = PTHREAD_MUTEX_INITIALIZER;
+
+typedef struct { char** v; int n, cap; } vec_t;
+
+static void _push(vec_t* a, const char* s)
+{
+	if (a->n >= SCAN_MAX) return;
+	if (a->n == a->cap)
+	{
+		int cap = a->cap ? a->cap * 2 : 128;
+		char** g = realloc(a->v, cap * sizeof(char*));
+		if (!g) return;
+		a->v = g;
+		a->cap = cap;
+	}
+	a->v[a->n++] = strdup(s);
+}
+
+static void _scan_dir(const char* dir, int depth, vec_t* out)
+{
+	DIR* dp = opendir(dir);
+	struct dirent* d;
+	char path[1024];
+
+	if (!dp) return;
+	while ((d = readdir(dp)) != NULL)
+	{
+		if (d->d_name[0] == '.' || !strcmp(d->d_name, "System Volume Information") || !strcmp(d->d_name, "$RECYCLE.BIN"))
+			continue;
+
+		snprintf(path, sizeof(path), "%s%s", dir, d->d_name);
+		int k = nv_lib_kind_for(d->d_name);
+		if (k >= 0)
+		{
+			_push(&out[k], path);
+			continue;
+		}
+
+		if (depth < 5)
+		{
+			struct stat st;
+			if (stat(path, &st) == 0 && S_ISDIR(st.st_mode))
+			{
+				strncat(path, "/", sizeof(path) - strlen(path) - 1);
+				_scan_dir(path, depth + 1, out);
+			}
+		}
+	}
+	closedir(dp);
+}
+
+static int _cmp_base(const void* a, const void* b)
+{
+	const char* x = strrchr(*(char* const*) a, '/');
+	const char* y = strrchr(*(char* const*) b, '/');
+	return strcasecmp(x ? x + 1 : *(char* const*) a, y ? y + 1 : *(char* const*) b);
+}
+
+static void* _scan_thread(void* arg)
+{
+	static const char* roots[] = { "/mnt/usb0/", "/mnt/usb1/", "/data/novavault/library/", "/data/novavault/downloads/", NULL };
+	vec_t out[LIB_KINDS];
+	(void) arg;
+
+	memset(out, 0, sizeof(out));
+	for (int i = 0; roots[i]; i++)
+		_scan_dir(roots[i], 0, out);
+
+	for (int k = 0; k < LIB_KINDS; k++)
+		if (out[k].n)
+			qsort(out[k].v, out[k].n, sizeof(char*), &_cmp_base);
+
+	pthread_mutex_lock(&scan_lock);
+	for (int k = 0; k < LIB_KINDS; k++)
+	{
+		for (int i = 0; i < all_n[k]; i++)
+			free(all_items[k][i]);
+		free(all_items[k]);
+		all_items[k] = out[k].v;
+		all_n[k] = out[k].n;
+	}
+	scan_done = 1;
+	pthread_mutex_unlock(&scan_lock);
+
+	scan_busy = 0;
+	return NULL;
+}
+
+void nv_lib_scan(void)
+{
+	pthread_t t;
+
+	if (scan_busy)
+		return;
+	scan_busy = 1;
+	if (pthread_create(&t, NULL, &_scan_thread, NULL) == 0)
+		pthread_detach(t);
+	else
+		scan_busy = 0;
+}
+
+int nv_lib_scanning(void)  { return scan_busy; }
+int nv_lib_scanned(void)   { return scan_done; }
+int nv_lib_all_count(int kind) { return all_n[kind]; }
+
+/* copies the scan result (so it can be used while a rescan runs) */
+int nv_lib_all_load(int kind, char*** out)
+{
+	pthread_mutex_lock(&scan_lock);
+	int n = all_n[kind];
+	char** v = calloc(n ? n : 1, sizeof(char*));
+	for (int i = 0; v && i < n; i++)
+		v[i] = strdup(all_items[kind][i]);
+	pthread_mutex_unlock(&scan_lock);
+
+	*out = v;
+	return v ? n : 0;
+}
+
+/* adds every song or video of a folder (not sub-folders) */
+int nv_lib_add_folder(int kind, int i, const char* dir)
+{
+	DIR* dp = opendir(dir);
+	struct dirent* d;
+	char path[1024];
+	int n = 0;
+
+	if (!dp) return 0;
+	while ((d = readdir(dp)) != NULL)
+		if (d->d_name[0] != '.' && nv_lib_kind_for(d->d_name) == kind)
+		{
+			snprintf(path, sizeof(path), "%s%s%s", dir, dir[strlen(dir) - 1] == '/' ? "" : "/", d->d_name);
+			n += nv_lib_add(kind, i, path);
+		}
+	closedir(dp);
+	return n;
 }

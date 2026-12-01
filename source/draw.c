@@ -17,6 +17,27 @@
 
 
 
+/* Nova: loads an image into a free-standing texture (game icons cache) */
+int nv_load_texture(const char* path, png_texture* out)
+{
+	int d;
+	memset(out, 0, sizeof(*out));
+	uint32_t* buf = (uint32_t*) stbi_load(path, &out->width, &out->height, &d, STBI_rgb_alpha);
+	if (!buf)
+		return 0;
+
+	for (d = 0; d < out->width * out->height; d++)
+		buf[d] = ES32(buf[d]);
+
+	SDL_Surface* surface = SDL_CreateRGBSurfaceFrom(buf, out->width, out->height, 32, 4 * out->width,
+		0xFF000000, 0x00FF0000, 0x0000FF00, 0x000000FF);
+	out->texture = SDL_CreateTextureFromSurface(renderer, surface);
+	SDL_FreeSurface(surface);
+	stbi_image_free(buf);
+	out->size = out->width * out->height * 4;
+	return out->texture != NULL;
+}
+
 int LoadMenuTexture(const char* path, int idx)
 {
 	int d;

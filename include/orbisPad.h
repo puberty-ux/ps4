@@ -42,6 +42,7 @@ int orbisPadInit(void);
 void orbisPadFinish(void);
 OrbisPadConfig *orbisPadGetConf(void);
 bool orbisPadGetButtonHold(unsigned int filter);
+bool orbisPadIsDown(unsigned int filter);
 bool orbisPadGetButtonPressed(unsigned int filter);
 bool orbisPadGetButtonReleased(unsigned int filter);
 unsigned int orbisPadGetCurrentButtonsPressed(void);

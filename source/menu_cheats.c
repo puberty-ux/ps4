@@ -383,7 +383,7 @@ void Draw_UserCheatsMenu(save_list_t* list, int menuSel, u8 alpha)
 		int t = list->id == MENU_HDD_SAVES ? 0 : list->id == MENU_USB_SAVES ? 1 : 2;
 		int tw = nv_tabs(x + lw - 33 - 520, y + 24, tabs, 3, t, 0, a);
 		(void) tw;
-		nv_tx_r(x + lw - 33, y + 96, "L2 / R2", NV_PX_TINY - 1, 0, nv_alpha(NV_FAINT, a));
+		nv_tx_r(x + lw - 33, y + 96, "L1 / R1", NV_PX_TINY - 1, 0, nv_alpha(NV_FAINT, a));
 	}
 
 	if (list->id == MENU_ONLINE_DB && online_filter_name(apollo_config.online_filter))

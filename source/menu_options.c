@@ -57,12 +57,20 @@ void Draw_OptionsMenu_Ani(void)
 	nv_screen_enter();
 }
 
+extern int nv_settings_focus;
+
 void Draw_OptionsMenu(void)
 {
+	static int last_cat = -1;
 	float a = nv_screen_t();
 	int dy = nv_screen_dy();
 	char buf[160];
 	int cur = _cat_of(menu_sel);
+	if (cur != last_cat)
+	{
+		last_cat = cur;
+		nv_list_enter();
+	}
 
 	nv_shell(SEC_SETTINGS);
 
@@ -71,10 +79,14 @@ void Draw_OptionsMenu(void)
 	nv_glass(x, y, w, h, NV_RADIUS, a);
 	nv_tx(x + 30, y + 27, _("Settings"), NV_PX_H2, 1, nv_alpha(NV_TEXT, a));
 	int ry = y + 120, rh = 75;
-	nv_fill_round(x + 15, ry + cur * rh, w - 30, rh - 6, 18, nv_alpha(NV_SEL, a));
+	if (nv_settings_focus == 0)
+		nv_row_sel(15, x + 15, ry + cur * rh, w - 30, rh - 6, 18, a);
+	else
+		nv_fill_round(x + 15, ry + cur * rh, w - 30, rh - 6, 18, nv_alpha(0xFFFFFF14, a));
 	for (int i = 0; i < CAT_COUNT; i++)
 	{
-		nv_tile(cats[i].icon, x + 30, ry + i * rh + 10, 48, cats[i].c1, cats[i].c2, a);
+		int ts = (i == cur && nv_settings_focus == 0) ? 52 : 48;
+		nv_tile(cats[i].icon, x + 30 - (ts - 48) / 2, ry + i * rh + 10 - (ts - 48) / 2, ts, cats[i].c1, cats[i].c2, a);
 		nv_tx(x + 96, ry + i * rh + 20, _(cats[i].name), NV_PX_SMALL + 1, i == cur, nv_alpha(i == cur ? 0xFFFFFFFF : NV_TEXT2, a));
 	}
 	nv_tx(x + 30, y + h - 54, "L1 / R1  " "\xC2\xB7" "  category", NV_PX_TINY - 1, 0, nv_alpha(NV_FAINT, a));
@@ -87,12 +99,14 @@ void Draw_OptionsMenu(void)
 	int oy = y + 120, oh = 105, n = 0;
 	for (int i = _cat_first(cur); menu_options[i].name && _cat_of(i) == cur; i++, n++)
 	{
-		int yy = oy + n * oh;
-		int on = (i == menu_sel);
+		float st = nv_stagger(n);
+		int yy = oy + n * oh + (int)((1 - st) * 24);
+		int on = (i == menu_sel) && nv_settings_focus == 1;
+		a = nv_screen_t() * st;
 
 		nv_fill_round(px + 24, yy, pw - 48, oh - 12, 21, nv_alpha(NV_ROW, a));
 		if (on)
-			nv_row_sel(14, px + 24, yy, pw - 48, oh - 12, 21, a);
+			nv_row_sel(14, px + 24, oy + n * oh, pw - 48, oh - 12, 21, a);
 
 		nv_tx(px + 54, yy + 15, menu_options[i].name, NV_PX_BODY - 1, 1, nv_alpha(NV_TEXT, a));
 		if (menu_options[i].help)
@@ -133,6 +147,7 @@ void Draw_OptionsMenu(void)
 		}
 	}
 
+	a = nv_screen_t();
 	if (cur == CAT_COUNT - 1)
 	{
 		int ty = oy + n * oh + 30;
@@ -142,5 +157,8 @@ void Draw_OptionsMenu(void)
 			NV_PX_TINY, 0, nv_alpha(NV_MUTED, a), 28, 5);
 	}
 
-	nv_hints(px + 39, NV_BOTTOM - 48, "\x10 Change    \xE2\x86\x90 \xE2\x86\x92 Pick a value    L1 / R1 Category    \x13 Back", 1.0f);
+	if (nv_settings_focus == 0)
+		nv_hints(px + 39, NV_BOTTOM - 48, "\x10 Open    \xE2\x86\x91 \xE2\x86\x93 Category    \x13 Home", 1.0f);
+	else
+		nv_hints(px + 39, NV_BOTTOM - 48, "\x10 Change    \xE2\x86\x90 \xE2\x86\x92 Value    L1 / R1 Category    \x13 Categories", 1.0f);
 }

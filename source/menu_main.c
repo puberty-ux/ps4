@@ -538,11 +538,13 @@ int nv_ensure_hdd_saves(void)
 static void doSaveMenu(save_list_t * save_list)
 {
 	if ((save_list->id == MENU_HDD_SAVES || save_list->id == MENU_USB_SAVES || save_list->id == MENU_USER_BACKUP) &&
-		(orbisPadGetButtonPressed(ORBIS_PAD_BUTTON_L2) || orbisPadGetButtonPressed(ORBIS_PAD_BUTTON_R2)))
+		(orbisPadGetButtonPressed(ORBIS_PAD_BUTTON_L1) || orbisPadGetButtonPressed(ORBIS_PAD_BUTTON_R1)))
 	{
 		static const int tabs[3] = { MENU_HDD_SAVES, MENU_USB_SAVES, MENU_USER_BACKUP };
 		int t = save_list->id == MENU_HDD_SAVES ? 0 : save_list->id == MENU_USB_SAVES ? 1 : 2;
-		t = (t + (orbisPadGetButtonPressed(ORBIS_PAD_BUTTON_R2) ? 1 : 2)) % 3;
+		/* orbisPadGetButtonPressed consumed the press above; check what is still down */
+		int right = orbisPadIsDown(ORBIS_PAD_BUTTON_R1);
+		t = (t + (right ? 1 : 2)) % 3;
 		SetMenu(tabs[t]);
 		return;
 	}
@@ -672,68 +674,95 @@ static void doAboutMenu(void)
 	Draw_AboutMenu(ll);
 }
 
+/* Settings: categories on the left, options on the right (two-pane, like the PS4's own settings) */
+int nv_settings_focus = 0;
+
+static void _opt_change(int dir)
+{
+	menu_option_t* o = &menu_options[menu_sel];
+
+	if (o->type == APP_OPTION_LIST)
+	{
+		int n = menu_options_maxsel[menu_sel];
+		*o->value = (*o->value + n + dir) % n;
+	}
+	else if (o->type == APP_OPTION_INC)
+		*o->value += dir;
+	else
+		return;
+
+	o->callback(*o->value);
+}
+
 static void doOptionsMenu(void)
 {
-	// Check the pads.
-	if(orbisPadGetButtonHold(ORBIS_PAD_BUTTON_UP))
-		move_selection_back(menu_options_maxopt, 1);
-
-	else if(orbisPadGetButtonHold(ORBIS_PAD_BUTTON_DOWN))
-		move_selection_fwd(menu_options_maxopt, 1);
-
-	else if (orbisPadGetButtonPressed(ORBIS_PAD_BUTTON_L1))
+	if (orbisPadGetButtonPressed(ORBIS_PAD_BUTTON_L1))
 		menu_sel = nv_settings_jump(menu_sel, -1);
 
 	else if (orbisPadGetButtonPressed(ORBIS_PAD_BUTTON_R1))
 		menu_sel = nv_settings_jump(menu_sel, 1);
 
-	else if (orbisPadGetButtonPressed(ORBIS_PAD_BUTTON_CIRCLE))
+	else if (nv_settings_focus == 0)
 	{
-		save_app_settings(&apollo_config);
-		set_ttf_window(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, WIN_SKIP_LF);
-		SetMenu(MENU_MAIN_SCREEN);
-		return;
-	}
-	else if (orbisPadGetButtonHold(ORBIS_PAD_BUTTON_LEFT))
-	{
-		if (menu_options[menu_sel].type == APP_OPTION_LIST)
+		if (orbisPadGetButtonHold(ORBIS_PAD_BUTTON_UP))
+			menu_sel = nv_settings_jump(menu_sel, -1);
+		else if (orbisPadGetButtonHold(ORBIS_PAD_BUTTON_DOWN))
+			menu_sel = nv_settings_jump(menu_sel, 1);
+		else if (orbisPadGetButtonPressed(ORBIS_PAD_BUTTON_RIGHT) || orbisPadGetButtonPressed(ORBIS_PAD_BUTTON_CROSS))
 		{
-			if (*menu_options[menu_sel].value > 0)
-				(*menu_options[menu_sel].value)--;
-			else
-				*menu_options[menu_sel].value = menu_options_maxsel[menu_sel] - 1;
+			nv_settings_focus = 1;
+			nv_press();
 		}
-		else if (menu_options[menu_sel].type == APP_OPTION_INC)
-			(*menu_options[menu_sel].value)--;
-		
-		if (menu_options[menu_sel].type != APP_OPTION_CALL)
-			menu_options[menu_sel].callback(*menu_options[menu_sel].value);
-	}
-	else if (orbisPadGetButtonHold(ORBIS_PAD_BUTTON_RIGHT))
-	{
-		if (menu_options[menu_sel].type == APP_OPTION_LIST)
+		else if (orbisPadGetButtonPressed(ORBIS_PAD_BUTTON_CIRCLE))
 		{
-			if (*menu_options[menu_sel].value < (menu_options_maxsel[menu_sel] - 1))
-				*menu_options[menu_sel].value += 1;
-			else
-				*menu_options[menu_sel].value = 0;
+			save_app_settings(&apollo_config);
+			set_ttf_window(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, WIN_SKIP_LF);
+			SetMenu(MENU_MAIN_SCREEN);
+			return;
 		}
-		else if (menu_options[menu_sel].type == APP_OPTION_INC)
-			*menu_options[menu_sel].value += 1;
-
-		if (menu_options[menu_sel].type != APP_OPTION_CALL)
-			menu_options[menu_sel].callback(*menu_options[menu_sel].value);
 	}
-	else if (orbisPadGetButtonPressed(ORBIS_PAD_BUTTON_CROSS))
+	else
 	{
-		if (menu_options[menu_sel].type == APP_OPTION_BOOL)
-			menu_options[menu_sel].callback(*menu_options[menu_sel].value);
+		menu_option_t* o = &menu_options[menu_sel];
 
-		else if (menu_options[menu_sel].type == APP_OPTION_CALL)
-			menu_options[menu_sel].callback(0);
+		if (orbisPadGetButtonHold(ORBIS_PAD_BUTTON_UP))
+		{
+			if (menu_sel > 0 && !menu_options[menu_sel].spacer)
+				menu_sel--;
+		}
+		else if (orbisPadGetButtonHold(ORBIS_PAD_BUTTON_DOWN))
+		{
+			if (menu_sel + 1 < menu_options_maxopt && !menu_options[menu_sel + 1].spacer)
+				menu_sel++;
+		}
+		else if (orbisPadGetButtonPressed(ORBIS_PAD_BUTTON_CIRCLE))
+		{
+			nv_settings_focus = 0;
+			save_app_settings(&apollo_config);
+		}
+		else if (orbisPadGetButtonHold(ORBIS_PAD_BUTTON_LEFT))
+		{
+			if (o->type == APP_OPTION_LIST || o->type == APP_OPTION_INC)
+				_opt_change(-1);
+			else
+				nv_settings_focus = 0;
+		}
+		else if (orbisPadGetButtonHold(ORBIS_PAD_BUTTON_RIGHT))
+			_opt_change(1);
+		else if (orbisPadGetButtonPressed(ORBIS_PAD_BUTTON_CROSS))
+		{
+			nv_press();
+			if (o->type == APP_OPTION_BOOL)
+				o->callback(*o->value);
+			else if (o->type == APP_OPTION_LIST)
+				_opt_change(1);
+			else if (o->type == APP_OPTION_CALL)
+				o->callback(0);
+		}
 	}
-	
-	Draw_OptionsMenu();
+
+	if (menu_id == MENU_SETTINGS)
+		Draw_OptionsMenu();
 }
 
 static void doHexEditor(void)
