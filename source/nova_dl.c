@@ -19,6 +19,7 @@
 #include <mini18n.h>
 
 #include "saves.h"
+#include "menu.h"
 #include "common.h"
 #include "util.h"
 #include "settings.h"

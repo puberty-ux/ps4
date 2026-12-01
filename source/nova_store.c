@@ -23,6 +23,7 @@
 #include <mini18n.h>
 
 #include "saves.h"
+#include "menu.h"
 #include "common.h"
 #include "util.h"
 #include "settings.h"
@@ -383,10 +384,11 @@ static void _update_url(const char* tid, char* out, size_t size)
 	unsigned char key[32], mac[32];
 	char msg[32], hex[65];
 
+	const char* hexkey = UPDATE_KEY;
 	for (int i = 0; i < 32; i++)
 	{
 		unsigned v;
-		sscanf(UPDATE_KEY + i * 2, "%2x", &v);
+		sscanf(hexkey + i * 2, "%2x", &v);
 		key[i] = (unsigned char) v;
 	}
 	snprintf(msg, sizeof(msg), "np_%s", tid);
