@@ -1,7 +1,7 @@
 #ifndef SETTINGS_H_GUARD
 #define SETTINGS_H_GUARD
 
-#define APOLLO_VERSION      "2.4.0"     //Nova Vault version (about menu)
+#define APOLLO_VERSION      "2.5.0"     //Nova Vault version (about menu)
 #define APOLLO_PLATFORM         "PS4"       //Apollo platform
 
 #define MENU_TITLE_OFF          45          //Offset of menu title text from menu mini icon

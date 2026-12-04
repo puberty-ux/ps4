@@ -990,7 +990,7 @@ void nv_music_hud_draw(void)
 /* screens the L3 shortcut may leave and come back to safely */
 static int _shortcut_allowed(int id)
 {
-	return id == MENU_MAIN_SCREEN || id == MENU_SETTINGS || (id >= MENU_NOVA_GAMES && id <= MENU_NOVA_STORE);
+	return id == MENU_MAIN_SCREEN || id == MENU_SETTINGS || (id >= MENU_NOVA_GAMES && id <= MENU_NOVA_HEALTH);
 }
 
 void nv_music_keys(void)

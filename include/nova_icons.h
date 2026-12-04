@@ -61,6 +61,8 @@ enum nv_icon_id
 	NVI_FOLDER_PLUS, /* 52 */
 	NVI_SAVE_DL, /* 53 */
 	NVI_TOGGLE, /* 54 */
+	NVI_HEALTH, /* 55 */
+	NVI_WARN, /* 56 */
 	NVI_COUNT
 };
 

@@ -18,6 +18,8 @@
 #include <strings.h>
 #include <dirent.h>
 #include <pthread.h>
+#include <stdarg.h>
+#include <sys/stat.h>
 #include <orbis/libkernel.h>
 #include <orbis/AudioOut.h>
 #include <orbis/UserService.h>
@@ -27,6 +29,7 @@
 #include <libavutil/channel_layout.h>
 #include <libavutil/opt.h>
 #include <libswresample/swresample.h>
+#include <libavutil/log.h>
 
 #include <SDL2/SDL.h>
 #include <mini18n.h>
@@ -61,6 +64,7 @@ static volatile int thread_up = 0;
 static int audio_port = -1;
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static char err_text[128] = "";
+static volatile unsigned err_serial = 0;   /* counts failures, so the UI can tell about each one */
 
 static const char* audio_ext[] = { ".mp3", ".flac", ".m4a", ".aac", ".ogg", ".oga", ".opus", ".wav", ".ac3", ".wma", ".mka", ".mp2", NULL };
 
@@ -136,53 +140,211 @@ static int _manual_next(int from)
 	return (from + 1) % track_count;
 }
 
+/* ---------------------------------------------------------------- */
+/*  FFmpeg logging                                                  */
+/*                                                                  */
+/*  FFmpeg's default logger prints to the console from the decode   */
+/*  thread. Nova sends only real errors to its own log instead      */
+/*  (the video player installs its own logger while a video plays,  */
+/*  nova_video.c puts this one back afterwards).                    */
+/* ---------------------------------------------------------------- */
+
+void nv_av_log(void* avcl, int level, const char* fmt, va_list vl)
+{
+	char line[256];
+	(void) avcl;
+	if (level > AV_LOG_ERROR)
+		return;
+	vsnprintf(line, sizeof(line), fmt, vl);
+	line[strcspn(line, "\r\n")] = 0;
+	LOG("ffmpeg: %s", line);
+}
+
+/* ---------------------------------------------------------------- */
+/*  Output: two buffers taking turns                                */
+/*                                                                  */
+/*  sceAudioOutOutput() returns when the PREVIOUS buffer has been   */
+/*  played and keeps reading the one just passed. That buffer must  */
+/*  stay untouched until the next call, so two buffers alternate.   */
+/* ---------------------------------------------------------------- */
+
+static int16_t out_buf[2][GRAIN * 2];
+static int out_turn = 0;
+
+static void _output(const int16_t* pcm, int frames)
+{
+	int16_t* o = out_buf[out_turn];
+	int g = gain_q15;
+
+	out_turn ^= 1;
+	if (frames > GRAIN) frames = GRAIN;
+	for (int i = 0; i < frames * 2; i++)
+		o[i] = (g == 32768) ? pcm[i] : (int16_t)(((int32_t) pcm[i] * g) >> 15);
+	if (frames < GRAIN)
+		memset(o + frames * 2, 0, (size_t)(GRAIN - frames) * 4);
+
+	if (audio_port > 0)
+		sceAudioOutOutput(audio_port, o);
+	else
+		sceKernelUsleep(GRAIN * 1000000 / RATE);
+}
+
+/* fills err_text with a reason a person can act on */
+static void _fail(const char* why)
+{
+	snprintf(err_text, sizeof(err_text), "%s", why);
+}
+
+/* the converter turns whatever the decoder produces into 48 kHz stereo
+ * 16-bit. It is set up from each decoded frame (not from what FFmpeg
+ * guessed before decoding) and rebuilt when a frame looks different. */
+typedef struct
+{
+	SwrContext* swr;
+	int fmt, rate;
+	AVChannelLayout layout;
+} conv_t;
+
+static int _conv_ready(conv_t* c, const AVFrame* f)
+{
+	if (c->swr && c->fmt == f->format && c->rate == f->sample_rate && !av_channel_layout_compare(&c->layout, &f->ch_layout))
+		return 1;
+
+	swr_free(&c->swr);
+	av_channel_layout_uninit(&c->layout);
+
+	AVChannelLayout in, stereo = AV_CHANNEL_LAYOUT_STEREO;
+	if (f->ch_layout.order == AV_CHANNEL_ORDER_UNSPEC || av_channel_layout_check(&f->ch_layout) == 0)
+		av_channel_layout_default(&in, f->ch_layout.nb_channels);       /* "N channels, order unknown" */
+	else if (av_channel_layout_copy(&in, &f->ch_layout) < 0)
+		return 0;
+
+	int ok = swr_alloc_set_opts2(&c->swr, &stereo, AV_SAMPLE_FMT_S16, RATE, &in, f->format, f->sample_rate, 0, NULL) >= 0 &&
+		swr_init(c->swr) >= 0;
+	av_channel_layout_uninit(&in);
+	if (!ok)
+	{
+		swr_free(&c->swr);
+		return 0;
+	}
+
+	c->fmt = f->format;
+	c->rate = f->sample_rate;
+	av_channel_layout_copy(&c->layout, &f->ch_layout);
+	return 1;
+}
+
+/* a decoded frame the converter can safely read */
+static int _frame_ok(const AVFrame* f)
+{
+	int ch = f->ch_layout.nb_channels;
+	if (f->nb_samples <= 0 || ch <= 0 || ch > 32 || f->sample_rate < 4000 || f->sample_rate > 768000 || f->format < 0)
+		return 0;
+	if (!f->extended_data || !f->extended_data[0])
+		return 0;
+	if (av_sample_fmt_is_planar(f->format))
+		for (int c = 0; c < ch; c++)
+			if (!f->extended_data[c])
+				return 0;
+	return 1;
+}
+
 /* plays one file; returns 1 when it played, -1 when it couldn't be opened, 0 when quitting */
 static int _play_file(const char* path)
 {
 	AVFormatContext* fmt = NULL;
 	AVCodecContext* dec = NULL;
-	SwrContext* swr = NULL;
-	AVPacket* pkt = av_packet_alloc();
-	AVFrame* frm = av_frame_alloc();
-	int16_t out[GRAIN * 2];
+	conv_t conv;
+	AVPacket* pkt = NULL;
+	AVFrame* frm = NULL;
 	int16_t* pcm = NULL;
 	int pcm_cap = 0, pcm_len = 0;   /* in stereo frames */
-	int aidx, ret = -1;
+	int aidx, ret = -1, got_sound = 0;
+	struct stat st;
 
+	memset(&conv, 0, sizeof(conv));
 	pos_s = 0;
 	dur_s = 0;
+	av_log_set_callback(nv_av_log);
 
+	/* simple checks first: a clear message instead of a crash deep in a decoder */
+	nv_crumb("music: check %s", _base(path));
+	if (stat(path, &st) != 0)
+	{
+		_fail(strncmp(path, "/mnt/usb", 8) == 0 ? "The file isn't there (is the USB drive plugged in?)" : "The file isn't there anymore");
+		goto done;
+	}
+	if (S_ISDIR(st.st_mode) || st.st_size < 128)
+	{
+		_fail("This file is empty or damaged");
+		goto done;
+	}
+	if (!nv_is_audio_file(path))
+	{
+		_fail("This isn't a music file Nova can play");
+		goto done;
+	}
+
+	pkt = av_packet_alloc();
+	frm = av_frame_alloc();
 	if (!pkt || !frm)
 	{
-		snprintf(err_text, sizeof(err_text), "%s", "Out of memory");
+		_fail("Not enough memory to play this");
 		goto done;
 	}
 
-	if (avformat_open_input(&fmt, path, NULL, NULL) < 0 || avformat_find_stream_info(fmt, NULL) < 0)
+	nv_crumb("music: open");
+	if (avformat_open_input(&fmt, path, NULL, NULL) < 0)
 	{
-		snprintf(err_text, sizeof(err_text), "Can't open this file");
+		_fail("Can't open this file (damaged or not really music)");
 		goto done;
 	}
 
+	/* album pictures and other extra streams are never read or decoded */
 	aidx = av_find_best_stream(fmt, AVMEDIA_TYPE_AUDIO, -1, -1, NULL, 0);
+	for (unsigned i = 0; i < fmt->nb_streams; i++)
+		if ((int) i != aidx || (fmt->streams[i]->disposition & AV_DISPOSITION_ATTACHED_PIC))
+			fmt->streams[i]->discard = AVDISCARD_ALL;
+
+	/* a short look at the start is enough for audio */
+	fmt->probesize = 2 * 1024 * 1024;
+	fmt->max_analyze_duration = 3 * AV_TIME_BASE;
+	nv_crumb("music: probe");
+	if (avformat_find_stream_info(fmt, NULL) < 0 && aidx < 0)
+	{
+		_fail("Can't read this file's format");
+		goto done;
+	}
 	if (aidx < 0)
 	{
-		snprintf(err_text, sizeof(err_text), "No sound in this file");
+		aidx = av_find_best_stream(fmt, AVMEDIA_TYPE_AUDIO, -1, -1, NULL, 0);
+		if (aidx >= 0)
+			fmt->streams[aidx]->discard = AVDISCARD_DEFAULT;
+	}
+	if (aidx < 0)
+	{
+		_fail("No sound in this file");
 		goto done;
 	}
 
+	nv_crumb("music: decoder %s", avcodec_get_name(fmt->streams[aidx]->codecpar->codec_id));
 	const AVCodec* codec = avcodec_find_decoder(fmt->streams[aidx]->codecpar->codec_id);
-	dec = codec ? avcodec_alloc_context3(codec) : NULL;
-	if (!dec || avcodec_parameters_to_context(dec, fmt->streams[aidx]->codecpar) < 0 || avcodec_open2(dec, codec, NULL) < 0)
+	if (!codec)
 	{
-		snprintf(err_text, sizeof(err_text), "This audio format isn't supported");
+		snprintf(err_text, sizeof(err_text), "This audio format (%s) isn't supported", avcodec_get_name(fmt->streams[aidx]->codecpar->codec_id));
 		goto done;
 	}
-
-	AVChannelLayout stereo = AV_CHANNEL_LAYOUT_STEREO;
-	if (swr_alloc_set_opts2(&swr, &stereo, AV_SAMPLE_FMT_S16, RATE, &dec->ch_layout, dec->sample_fmt, dec->sample_rate, 0, NULL) < 0 || swr_init(swr) < 0)
+	dec = avcodec_alloc_context3(codec);
+	if (!dec || avcodec_parameters_to_context(dec, fmt->streams[aidx]->codecpar) < 0)
 	{
-		snprintf(err_text, sizeof(err_text), "Can't convert this audio");
+		_fail("Can't prepare the decoder");
+		goto done;
+	}
+	dec->thread_count = 1;                       /* music needs no decoder threads */
+	dec->pkt_timebase = fmt->streams[aidx]->time_base;
+	if (avcodec_open2(dec, codec, NULL) < 0)
+	{
+		_fail("This audio can't be decoded");
 		goto done;
 	}
 
@@ -200,6 +362,7 @@ static int _play_file(const char* path)
 	seek_open = 0;
 
 	AVRational tb = fmt->streams[aidx]->time_base;
+	nv_crumb("music: playing");
 
 	while (!quit)
 	{
@@ -226,37 +389,25 @@ static int _play_file(const char* path)
 			continue;
 		}
 
-		/* drain whole grains first */
+		/* play whole grains first */
 		if (pcm_len >= GRAIN)
 		{
-			int g = gain_q15;
-			memcpy(out, pcm, GRAIN * 4);
+			_output(pcm, GRAIN);
 			memmove(pcm, pcm + GRAIN * 2, (size_t)(pcm_len - GRAIN) * 4);
 			pcm_len -= GRAIN;
-			if (g != 32768)
-				for (int i = 0; i < GRAIN * 2; i++)
-					out[i] = (int16_t)(((int32_t) out[i] * g) >> 15);
-			if (audio_port > 0)
-				sceAudioOutOutput(audio_port, out);
-			else
-				sceKernelUsleep(GRAIN * 1000000 / RATE);
 			pos_s += (double) GRAIN / RATE;
 			continue;
 		}
 
-		if (av_read_frame(fmt, pkt) < 0)
+		int rr = av_read_frame(fmt, pkt);
+		if (rr < 0)
 		{
 			/* end of file: play what's left, padded with silence */
 			if (pcm_len > 0)
-			{
-				int g = gain_q15;
-				memset(out, 0, sizeof(out));
-				memcpy(out, pcm, (size_t) pcm_len * 4);
-				for (int i = 0; i < pcm_len * 2; i++)
-					out[i] = (int16_t)(((int32_t) out[i] * g) >> 15);
-				pcm_len = 0;
-				if (audio_port > 0) sceAudioOutOutput(audio_port, out);
-			}
+				_output(pcm, pcm_len);
+			pcm_len = 0;
+			if (!got_sound && rr != AVERROR_EOF)
+				_fail("Reading this file failed");
 			break;
 		}
 
@@ -264,42 +415,72 @@ static int _play_file(const char* path)
 		{
 			while (avcodec_receive_frame(dec, frm) >= 0)
 			{
-				int max_out = swr_get_out_samples(swr, frm->nb_samples);
+				if (!_frame_ok(frm) || !_conv_ready(&conv, frm))
+				{
+					av_frame_unref(frm);
+					continue;          /* skip a strange frame instead of reading memory that isn't there */
+				}
+
+				int max_out = swr_get_out_samples(conv.swr, frm->nb_samples);
 				if (max_out <= 0)
+				{
+					av_frame_unref(frm);
 					continue;
+				}
 				if (pcm_len + max_out > pcm_cap)
 				{
 					int cap = pcm_len + max_out + 4096;
 					int16_t* grown = realloc(pcm, (size_t) cap * 4);
 					if (!grown)
-						continue;          /* drop this frame rather than write through NULL */
+					{
+						av_frame_unref(frm);
+						continue;      /* drop this frame rather than write through NULL */
+					}
 					pcm = grown;
 					pcm_cap = cap;
 				}
 				uint8_t* dst = (uint8_t*)(pcm + pcm_len * 2);
-				int n = swr_convert(swr, &dst, max_out, (const uint8_t**) frm->extended_data, frm->nb_samples);
+				int n = swr_convert(conv.swr, &dst, max_out, (const uint8_t**) frm->extended_data, frm->nb_samples);
 				if (n > 0)
+				{
 					pcm_len += n;
+					if (!got_sound)
+						nv_crumb("music: first sound");
+					got_sound = 1;
+				}
 
 				if (frm->pts != AV_NOPTS_VALUE && pcm_len < GRAIN * 4)
 					pos_s = frm->pts * av_q2d(tb) - (double) pcm_len / RATE;
+				av_frame_unref(frm);
 			}
 		}
 		av_packet_unref(pkt);
 	}
 
+	if (ret > 0 && !got_sound && !quit && skip_to < 0 && !stop_req)
+	{
+		/* opened fine but nothing could be decoded */
+		if (!err_text[0])
+			_fail("This file has no sound Nova can decode");
+		ret = -1;
+	}
 	if (quit)
 		ret = 0;
 
 done:
 	free(pcm);
-	swr_free(&swr);
+	swr_free(&conv.swr);
+	av_channel_layout_uninit(&conv.layout);
 	avcodec_free_context(&dec);
 	avformat_close_input(&fmt);
 	av_frame_free(&frm);
 	av_packet_free(&pkt);
 	if (ret < 0)
+	{
+		err_serial++;
 		LOG("Music: %s (%s)", err_text, path);
+		nv_crumb("music: failed (%s)", err_text);
+	}
 	return ret;
 }
 
@@ -807,6 +988,15 @@ void nv_music_tick(void)
 	static uint32_t last_frame = 0, last_write = 0;
 	static int last_cur = -2, last_paused = -1, last_shuffle = -1, last_repeat = -1;
 	uint32_t now = SDL_GetTicks();
+	static unsigned shown_err = 0;
+
+	/* tell about a song that couldn't play (the decode thread only sets the text) */
+	if (err_serial != shown_err)
+	{
+		shown_err = err_serial;
+		if (err_text[0])
+			nv_music_hud(err_text, 0);
+	}
 
 	/* volume / repeat are saved a moment after the last change, not on every press */
 	if (cfg_dirty && now - cfg_changed > 1000)

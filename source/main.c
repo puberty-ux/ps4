@@ -615,6 +615,8 @@ s32 main(s32 argc, const char* argv[])
 	 * raise SIGPIPE, and its default action ends the app (CE-34878-0).
 	 * Ignore it: send() then just returns an error that the servers handle. */
 	signal(SIGPIPE, SIG_IGN);
+	/* records the last steps to /data/novavault/crash.log if the app crashes */
+	nv_crash_init();
 
 	// Initialize SDL functions
 	LOG("Initializing SDL");
@@ -743,6 +745,7 @@ s32 main(s32 argc, const char* argv[])
 	nv_settings_sync();
 	nv_dl_init();
 	initMenuOptions();
+	nv_crumb("ready");
 
 #ifndef APOLLO_ENABLE_LOGGING
 	// Splash screen logo (fade-out)
@@ -763,6 +766,10 @@ s32 main(s32 argc, const char* argv[])
 #ifndef APOLLO_ENABLE_LOGGING
 	Draw_MainMenu_Ani();
 #endif
+
+	if (nv_crash_pending())
+		show_message("%s\n\n%s", _("Nova Vault closed unexpectedly last time."),
+			_("A report was saved to /data/novavault/crash.log. You can see it in Health > Diagnostics."));
 
 	while (!close_app)
 	{

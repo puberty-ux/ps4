@@ -35,6 +35,7 @@ enum menu_screen_ids
 	MENU_NOVA_SHARE,		/* 20 - Nova: browser, FTP, remote play */
 	MENU_NOVA_SYSTEM,		/* 21 - Nova: temperatures, storage, fan */
 	MENU_NOVA_STORE,		/* 22 - Nova: homebrew, updates, downloads */
+	MENU_NOVA_HEALTH,		/* 23 - Nova: drive health, diagnostics, game integrity */
 	TOTAL_MENU_IDS
 };
 

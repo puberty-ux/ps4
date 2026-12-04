@@ -290,12 +290,12 @@ void nv_home_draw(void)
 	int sx = NV_MARGIN, sy = NV_TOP, sw = 378, sh = NV_BOTTOM - NV_TOP;
 	nv_glass(sx, sy, sw, sh, NV_RADIUS, 1.0f);
 
-	int ry = sy + 24, row = 69;
+	int ry = sy + 22, row = 66;
 	if (home_focus == 0)
-		nv_row_sel(1, sx + 15, ry + home_sel * row, sw - 30, 63, 18, 1.0f);
+		nv_row_sel(1, sx + 15, ry + home_sel * row, sw - 30, 60, 18, 1.0f);
 	else
 	{
-		nv_fill_round(sx + 15, ry + home_sel * row, sw - 30, 63, 18, 0xFFFFFF12);
+		nv_fill_round(sx + 15, ry + home_sel * row, sw - 30, 60, 18, 0xFFFFFF12);
 		nv_row_sel_snap(1);
 	}
 
@@ -309,9 +309,9 @@ void nv_home_draw(void)
 
 		/* the selected icon grows a little and its label slides right */
 		int ts = 42 + (int)(10 * pop[i]);
-		int ty = ry + i * row + 10 - (ts - 42) / 2 + (int)((1 - st) * 16);
+		int ty = ry + i * row + 9 - (ts - 42) / 2 + (int)((1 - st) * 16);
 		nv_tile(s->icon, sx + 30 - (ts - 42) / 2, ty, ts, s->c1, s->c2, st);
-		nv_tx(sx + 30 + 42 + 21 + (int)(8 * pop[i]), ry + i * row + 16 + (int)((1 - st) * 16), _(s->name), NV_PX_BODY - 1, on,
+		nv_tx(sx + 30 + 42 + 21 + (int)(8 * pop[i]), ry + i * row + 15 + (int)((1 - st) * 16), _(s->name), NV_PX_BODY - 1, on,
 			nv_alpha(on ? 0xFFFFFFFF : NV_TEXT2, st));
 	}
 
@@ -347,6 +347,7 @@ void nv_games_enter(void);
 void nv_files_enter_screen(void);
 void nv_library_enter(void);
 void nv_music_enter(void);
+void nv_health_enter(void);
 
 void nv_enter_menu(int id)
 {
@@ -357,5 +358,6 @@ void nv_enter_menu(int id)
 	case MENU_NOVA_LIBRARY: nv_library_enter(); break;
 	case MENU_NOVA_STORE:   nv_store_enter(); break;
 	case MENU_NOVA_MUSIC:   nv_music_enter(); break;
+	case MENU_NOVA_HEALTH:  nv_health_enter(); break;
 	}
 }

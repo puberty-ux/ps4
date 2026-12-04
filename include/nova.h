@@ -132,7 +132,7 @@ void nv_empty(int cx, int cy, int icon, const char* title, const char* text, flo
 enum nv_section_id
 {
 	SEC_HOME, SEC_GAMES, SEC_CHEATS, SEC_SAVES, SEC_FILES, SEC_LIBRARY, SEC_STORE,
-	SEC_SHARE, SEC_ONLINE, SEC_SYSTEM, SEC_TROPHIES, SEC_SETTINGS, SEC_COUNT
+	SEC_SHARE, SEC_ONLINE, SEC_SYSTEM, SEC_HEALTH, SEC_TROPHIES, SEC_SETTINGS, SEC_COUNT
 };
 
 typedef struct
@@ -176,6 +176,82 @@ void nv_menu_draw(nv_menu_t* m, int x, int y);
 int  nv_pick(const char* title, const char* const* items, int n, int sel);
 
 /* ===================================================================== */
+/*  Health: drives, diagnostics, game integrity (nova_health.c)           */
+/* ===================================================================== */
+
+#define NV_DRIVES 3
+enum { NV_HEALTH_GOOD, NV_HEALTH_CAUTION, NV_HEALTH_BAD, NV_HEALTH_UNKNOWN };
+enum { NV_TEST_NONE, NV_TEST_RUNNING, NV_TEST_DONE, NV_TEST_CANCELLED, NV_TEST_FAILED };
+enum { NV_TEST_READ = 1, NV_TEST_WRITE = 2 };
+
+typedef struct
+{
+	char name[32], mount[32];
+	int present;
+	uint64_t total, free, files_total, files_free;
+	uint64_t reads, writes;           /* since the drive was mounted (PS4 start / plug-in) */
+	char fstype[16], device[88];
+	int read_only;
+	/* tests */
+	int test_state, test_kind, test_errors, verify_bad;
+	uint64_t test_bytes, test_total;
+	double read_mbs, write_mbs;
+	char test_note[160];
+} nv_drive_t;
+
+void     nv_drives_refresh(void);
+int      nv_drive_get(int i, nv_drive_t* out);
+int      nv_drive_status(const nv_drive_t* d, char* why, size_t size);
+int      nv_drive_test(int i, int kind);
+void     nv_drive_test_cancel(void);
+int      nv_drive_testing(void);            /* drive index or -1 */
+uint64_t nv_uptime_seconds(void);
+
+enum { NV_DIAG_SECURITY, NV_DIAG_HARDWARE, NV_DIAG_SOFTWARE };
+enum { NV_LEVEL_OK, NV_LEVEL_INFO, NV_LEVEL_WARN, NV_LEVEL_PROBLEM };
+enum { NV_FIX_NONE, NV_FIX_STOP_WEB, NV_FIX_STOP_FTP, NV_FIX_PLUGIN, NV_FIX_CLEAR_CRASH };
+
+typedef struct
+{
+	int group, level, fix;
+	char title[96];
+	char detail[220];
+	char advice[220];
+} nv_check_t;
+
+int nv_diag_run(nv_check_t* out, int max);
+int nv_diag_fix(int fix);
+
+enum { NV_GI_UNCHECKED, NV_GI_CHECKING, NV_GI_INTACT, NV_GI_NOPKG, NV_GI_MISSING, NV_GI_INCOMPLETE, NV_GI_SUSPICIOUS, NV_GI_DAMAGED };
+
+typedef struct
+{
+	char tid[16], name[128], ver[16];
+	int state;
+	uint64_t pkg_size;
+	char details[600];
+	int deep;                         /* 0 not run, 1 all match, 2 problem, 3 no checksums */
+	char deep_report[400];
+} nv_integrity_t;
+
+int   nv_integrity_scan(void);
+int   nv_integrity_deep(int i);
+void  nv_integrity_cancel(void);
+int   nv_integrity_busy(void);          /* 0 idle, 1 quick scan, 2 deep check */
+int   nv_integrity_count(void);
+int   nv_integrity_get(int i, nv_integrity_t* out);
+int   nv_integrity_deep_index(void);
+float nv_integrity_deep_progress(void);
+void  nv_integrity_counts(int* intact, int* problems, int* unchecked);
+
+/* crash logger (nova_crash.c) */
+void nv_crash_init(void);
+void nv_crumb(const char* fmt, ...);           /* "what the app is doing now", kept for crash reports */
+int  nv_crash_pending(void);                   /* last run crashed (shown once) */
+void nv_crash_last(char* out, size_t size);
+int  nv_crash_clear(void);
+
+/* ===================================================================== */
 /*  Screens                                                               */
 /* ===================================================================== */
 
@@ -187,6 +263,7 @@ void nv_menu_library(void);
 void nv_menu_music(void);
 void nv_menu_share(void);
 void nv_menu_system(void);
+void nv_menu_health(void);
 void nv_enter_menu(int id);
 void nv_set_menu(int id);
 int  nv_draw_mini_player(int x, int y, int w, int h, float a);

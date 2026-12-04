@@ -429,10 +429,12 @@ static void SetMenu(int id)
 		case MENU_NOVA_MUSIC:
 		case MENU_NOVA_SHARE:
 		case MENU_NOVA_SYSTEM:
+		case MENU_NOVA_HEALTH:
 			nv_enter_menu(id);
 			break;
 	}
 	
+	nv_crumb("screen %d -> %d", menu_id, id);
 	menu_old_sel[menu_id] = menu_sel;
 	if (last_menu_id[menu_id] != id)
 		last_menu_id[id] = menu_id;
@@ -1201,6 +1203,10 @@ void drawScene(void)
 
 		case MENU_NOVA_MUSIC:
 			nv_menu_music();
+			break;
+
+		case MENU_NOVA_HEALTH:
+			nv_menu_health();
 			break;
 	}
 }

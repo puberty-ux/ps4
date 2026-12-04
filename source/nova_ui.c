@@ -930,6 +930,7 @@ static const nv_section_t sections[SEC_COUNT] = {
 	{ "Share",    "Open your PS4 files from a phone or PC browser, or FTP.",  NVI_SHARE,    0x5BE38FFF, 0x18A957FF },
 	{ "Online",   "Community saves for your games.",                          NVI_ONLINE,   0x8C9BFFFF, 0x4253E6FF },
 	{ "System",   "Temperatures, storage and console info.",                  NVI_SYSTEM,   0x9AA6BCFF, 0x4A5568FF },
+	{ "Health",   "Drive health, system checks and game integrity.",          NVI_HEALTH,   0xFF8FA3FF, 0xE11D48FF },
 	{ "Trophies", "Back up and manage trophies.",                             NVI_TROPHIES, 0xFFD966FF, 0xE5A000FF },
 	{ "Settings", "Every option in one place.",                               NVI_SETTINGS, 0xC3CAD6FF, 0x6B7280FF },
 };
@@ -957,6 +958,7 @@ int nv_section_for_menu(int id)
 	case MENU_NOVA_SHARE:    return SEC_SHARE;
 	case MENU_ONLINE_DB:     return SEC_ONLINE;
 	case MENU_NOVA_SYSTEM:   return SEC_SYSTEM;
+	case MENU_NOVA_HEALTH:   return SEC_HEALTH;
 	case MENU_TROPHIES:      return SEC_TROPHIES;
 	case MENU_SETTINGS:
 	case MENU_CREDITS:       return SEC_SETTINGS;
@@ -986,6 +988,7 @@ void nv_open_section(int i)
 	case SEC_SHARE:    nv_set_menu(MENU_NOVA_SHARE); break;
 	case SEC_ONLINE:   nv_set_menu(MENU_ONLINE_DB); break;
 	case SEC_SYSTEM:   nv_set_menu(MENU_NOVA_SYSTEM); break;
+	case SEC_HEALTH:   nv_set_menu(MENU_NOVA_HEALTH); break;
 	case SEC_TROPHIES: nv_set_menu(MENU_TROPHIES); break;
 	case SEC_SETTINGS: nv_set_menu(MENU_SETTINGS); break;
 	}
@@ -1059,16 +1062,17 @@ void nv_rail(int active, float a)
 {
 	nv_glass(NV_MARGIN, NV_TOP, NV_RAIL_W, NV_BOTTOM - NV_TOP, NV_RADIUS, a);
 
-	int y = NV_TOP + 18;
+	/* 13 sections: 56 px tiles every 71 px fit between the menu bar and the bottom edge */
+	int y = NV_TOP + 16;
 	for (int i = 0; i < SEC_COUNT; i++)
 	{
 		const nv_section_t* s = &sections[i];
-		int x = NV_MARGIN + (NV_RAIL_W - 60) / 2;
+		int x = NV_MARGIN + (NV_RAIL_W - 56) / 2;
 
 		if (i == active)
-			nv_stroke_round(x - 5, y - 5, 70, 70, 21, 4, nv_alpha(0xFFFFFFD9, a));
-		nv_tile(s->icon, x, y, 60, s->c1, s->c2, a * (i == active ? 1.0f : 0.72f));
-		y += 74;
+			nv_stroke_round(x - 5, y - 5, 66, 66, 20, 4, nv_alpha(0xFFFFFFD9, a));
+		nv_tile(s->icon, x, y, 56, s->c1, s->c2, a * (i == active ? 1.0f : 0.72f));
+		y += 71;
 	}
 }
 

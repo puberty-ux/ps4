@@ -272,6 +272,22 @@ jobs:
         make -k
         mv IV0000-NOVA00001_00-NOVAVAULT0000PS4.pkg nova-vault-build_${{ env.sha_name }}.pkg
 
+    # Crash reports give an offset from nv_crash_init; this map turns it into a function name.
+    - name: Symbol map (for crash reports)
+      continue-on-error: true
+      run: |
+        nm -n --defined-only build/x64/Debug/source.elf > nm.txt
+        python3 - <<'PY'
+        rows = [l.split() for l in open("nm.txt") if len(l.split()) == 3]
+        base = next(int(a, 16) for a, t, n in rows if n == "nv_crash_init")
+        with open("symbols.txt", "w") as f:
+            for a, t, n in rows:
+                if t in "tT":
+                    f.write("%+d %s\n" % (int(a, 16) - base, n))
+        PY
+        wc -l symbols.txt
+        cat symbols.txt
+
     - name: Push package artifact
       uses: actions/upload-artifact@v4
       with:

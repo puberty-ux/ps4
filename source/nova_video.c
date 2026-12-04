@@ -4,6 +4,8 @@
  */
 #include <stdio.h>
 #include <string.h>
+#include <stdarg.h>
+#include <libavutil/log.h>
 #include <mini18n.h>
 
 #include "saves.h"
@@ -14,6 +16,7 @@
 #include "nova.h"
 
 void plat_release(void);
+void nv_av_log(void* avcl, int level, const char* fmt, va_list vl);   /* nova_music.c */
 
 static volatile int video_on = 0;
 
@@ -38,12 +41,16 @@ int nv_play_video(const char* path)
 	}
 
 	video_on = 1;
+	nv_crumb("video: %s", path);
 	memset(&stats, 0, sizeof(stats));
 	osd_log("playing %s", path);
 	int rc = player_run(path, 0, &stats);
 	osd_last_line(why, sizeof(why));
 	plat_release();
 	video_on = 0;
+	/* the player installed its own FFmpeg logger; music uses the quiet one */
+	av_log_set_callback(nv_av_log);
+	nv_crumb("video: closed (%d)", rc);
 
 	LOG("Video %s: rc=%d shown=%d dropped=%d (%s)", path, rc, stats.frames_shown, stats.frames_dropped, why);
 	if (rc != 0)
