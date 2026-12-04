@@ -7,7 +7,7 @@ LIBS      := -lSceLibcInternal -lGoldHEN_Hook -lkernel -lSceSysmodule -lSceAudio
 CC := clang
 LD := ld.lld
 
-CFLAGS  := --target=x86_64-pc-freebsd12-elf -fPIC -funwind-tables -O2 -c -Wall -Wno-unused-function -Wno-unused-variable \
+CFLAGS  := --target=x86_64-pc-freebsd12-elf -fPIC -funwind-tables -O2 -DNDEBUG -c -Wall -Wno-unused-function -Wno-unused-variable \
            -Wno-unused-but-set-variable -isysroot $(TOOLCHAIN) -isystem $(TOOLCHAIN)/include -I$(GH_SDK)/include -Iinclude
 LDFLAGS := -m elf_x86_64 -pie --script $(TOOLCHAIN)/link.x -e _init --eh-frame-hdr -L$(TOOLCHAIN)/lib -L$(GH_SDK) $(LIBS)
 
