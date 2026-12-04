@@ -94,14 +94,29 @@ void orbisPadSetCurrentButtonsReleased(unsigned int buttons)
  * button repeats every 85 ms, speeding up to every 45 ms after a second.
  */
 static unsigned int nv_down = 0, nv_edge = 0;
+static unsigned int nv_raw = 0;        /* buttons as pressed, without the left stick mapped to the d-pad */
+static unsigned int nv_blocked = 0;    /* used up this frame by a global shortcut */
 static uint64_t nv_start[32], nv_last[32];
+
+unsigned int orbisPadRawButtons(void)
+{
+	return nv_raw;
+}
+
+/* a global shortcut used these buttons: screens don't see them this frame */
+void orbisPadConsume(unsigned int mask)
+{
+	nv_blocked |= mask;
+	nv_edge &= ~mask;
+	orbisPadConf.buttonsPressed &= ~mask;
+}
 
 bool orbisPadGetButtonHold(unsigned int filter)
 {
 	uint64_t now = timeInMilliseconds();
 	int bit = __builtin_ctz(filter ? filter : 1);
 
-	if ((nv_down & filter) != filter)
+	if ((nv_down & filter) != filter || (nv_blocked & filter))
 		return 0;
 
 	if (nv_edge & filter)
@@ -132,6 +147,9 @@ bool orbisPadGetButtonPressed(unsigned int filter)
 {
 	if (!orbisPadConf.crossButtonOK && (filter & (ORBIS_PAD_BUTTON_CROSS|ORBIS_PAD_BUTTON_CIRCLE)))
 		filter ^= (ORBIS_PAD_BUTTON_CROSS|ORBIS_PAD_BUTTON_CIRCLE);
+
+	if (nv_blocked & filter)
+		return 0;
 
 	if((orbisPadConf.buttonsPressed&filter)==filter)
 	{
@@ -165,8 +183,10 @@ int orbisPadUpdate()
 	memcpy(&orbisPadConf.padDataLast, &orbisPadConf.padDataCurrent, sizeof(OrbisPadData));	
 	ret=scePadReadState(orbisPadConf.padHandle, &orbisPadConf.padDataCurrent);
 
+	nv_blocked = 0;
 	if(ret==0 && orbisPadConf.padDataCurrent.connected==1)
 	{
+		nv_raw = orbisPadConf.padDataCurrent.buttons;
 		if (orbisPadConf.padDataCurrent.leftStick.y < ANALOG_MIN)
 			orbisPadConf.padDataCurrent.buttons |= ORBIS_PAD_BUTTON_UP;
 
@@ -204,6 +224,9 @@ int orbisPadUpdate()
 		return 0;
 	}
 
+	/* controller gone (or turned off): forget held buttons so nothing repeats on its own */
+	nv_raw = nv_down = nv_edge = 0;
+	orbisPadConf.buttonsPressed = orbisPadConf.buttonsHold = 0;
 	return -1;
 }
 

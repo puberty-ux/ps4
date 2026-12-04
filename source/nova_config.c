@@ -21,6 +21,8 @@ nv_config_t nv_cfg = {
 	.live_bg = 1,
 	.game_music = 0,
 	.game_volume = 70,
+	.music_volume = 80,
+	.music_repeat = 0,
 	.last_game = "",
 };
 
@@ -50,6 +52,8 @@ void nv_config_load(void)
 		else if (!strcmp(line, "live_bg")) nv_cfg.live_bg = atoi(v);
 		else if (!strcmp(line, "game_music")) nv_cfg.game_music = atoi(v);
 		else if (!strcmp(line, "game_volume")) nv_cfg.game_volume = atoi(v);
+		else if (!strcmp(line, "music_volume")) nv_cfg.music_volume = atoi(v);
+		else if (!strcmp(line, "music_repeat")) nv_cfg.music_repeat = atoi(v);
 		else if (!strcmp(line, "last_game")) snprintf(nv_cfg.last_game, sizeof(nv_cfg.last_game), "%s", v);
 	}
 	fclose(f);
@@ -58,14 +62,17 @@ void nv_config_load(void)
 	if (nv_cfg.web_port < 1024 || nv_cfg.web_port > 65535) nv_cfg.web_port = 8080;
 	if (nv_cfg.game_volume < 10 || nv_cfg.game_volume > 100) nv_cfg.game_volume = 70;
 	if (nv_cfg.skip_seconds < 5 || nv_cfg.skip_seconds > 60) nv_cfg.skip_seconds = 10;
+	if (nv_cfg.music_volume < 0 || nv_cfg.music_volume > 100) nv_cfg.music_volume = 80;
+	if (nv_cfg.music_repeat < 0 || nv_cfg.music_repeat > 2) nv_cfg.music_repeat = 0;
 }
 
 void nv_config_save(void)
 {
 	FILE* f = fopen(NV_CFG_PATH, "w");
 	if (!f) return;
-	fprintf(f, "ftp_port=%d\nweb_port=%d\nbg_music=%d\nskip_seconds=%d\nlive_bg=%d\ngame_music=%d\ngame_volume=%d\nlast_game=%s\n",
-		nv_cfg.ftp_port, nv_cfg.web_port, nv_cfg.bg_music, nv_cfg.skip_seconds, nv_cfg.live_bg, nv_cfg.game_music, nv_cfg.game_volume, nv_cfg.last_game);
+	fprintf(f, "ftp_port=%d\nweb_port=%d\nbg_music=%d\nskip_seconds=%d\nlive_bg=%d\ngame_music=%d\ngame_volume=%d\nmusic_volume=%d\nmusic_repeat=%d\nlast_game=%s\n",
+		nv_cfg.ftp_port, nv_cfg.web_port, nv_cfg.bg_music, nv_cfg.skip_seconds, nv_cfg.live_bg, nv_cfg.game_music, nv_cfg.game_volume,
+		nv_cfg.music_volume, nv_cfg.music_repeat, nv_cfg.last_game);
 	fclose(f);
 }
 

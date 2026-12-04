@@ -109,7 +109,7 @@ static void _ensure(int kind)
 
 int nv_lib_count(int kind)                 { _ensure(kind); return n_lists[kind]; }
 const char* nv_lib_name(int kind, int i)   { _ensure(kind); return (i >= 0 && i < n_lists[kind]) ? names[kind][i] : ""; }
-int nv_lib_items(int kind, int i)          { _ensure(kind); return (i >= 0 && i < n_lists[kind]) ? counts[kind][i] : 0; }
+int nv_lib_item_count(int kind, int i)          { _ensure(kind); return (i >= 0 && i < n_lists[kind]) ? counts[kind][i] : 0; }
 
 int nv_lib_find(int kind, const char* name)
 {
@@ -179,7 +179,8 @@ int nv_lib_rename(int kind, int i, const char* name)
 			FILE* fp = fopen(lp, "w");
 			if (fp)
 			{
-				for (char* line = strtok(text, "\r\n"); line; line = strtok(NULL, "\r\n"))
+				char* save = NULL;
+				for (char* line = strtok_r(text, "\r\n", &save); line; line = strtok_r(NULL, "\r\n", &save))
 				{
 					if (strncmp(line, a, strlen(a)) == 0)
 						fprintf(fp, "%s%s\n", b, line + strlen(a));
@@ -224,7 +225,8 @@ int nv_lib_load(int kind, int i, char*** out)
 		return 0;
 
 	char** list = calloc(cap, sizeof(char*));
-	for (char* line = strtok(text, "\r\n"); line && list && n < NV_LIB_MAX_ITEMS; line = strtok(NULL, "\r\n"))
+	char* save = NULL;
+	for (char* line = strtok_r(text, "\r\n", &save); line && list && n < NV_LIB_MAX_ITEMS; line = strtok_r(NULL, "\r\n", &save))
 	{
 		if (!line[0] || line[0] == '#')
 			continue;
@@ -235,7 +237,8 @@ int nv_lib_load(int kind, int i, char*** out)
 			if (!grown) break;
 			list = grown;
 		}
-		list[n++] = strdup(line);
+		if ((list[n] = strdup(line)) != NULL)
+			n++;
 	}
 	free(text);
 
@@ -250,9 +253,15 @@ void nv_lib_free(char** paths, int count)
 	free(paths);
 }
 
+static int _valid_folder(int kind, int i)
+{
+	return kind >= 0 && kind < LIB_KINDS && i >= 0 && i < nv_lib_count(kind);
+}
+
 static int _write_list(int kind, int i, char** paths, int n)
 {
 	char path[512];
+	int kept = 0;
 	_list_path(kind, names[kind][i], path, sizeof(path));
 
 	FILE* fp = fopen(path, "w");
@@ -260,16 +269,28 @@ static int _write_list(int kind, int i, char** paths, int n)
 	fprintf(fp, "#EXTM3U\n");
 	for (int k = 0; k < n; k++)
 		if (paths[k])
+		{
 			fprintf(fp, "%s\n", paths[k]);
+			kept++;
+		}
 	fclose(fp);
-	counts[kind][i] = n;
+	counts[kind][i] = kept;
 	return 1;
 }
 
 int nv_lib_add(int kind, int i, const char* file)
 {
 	char** paths;
+
+	if (!_valid_folder(kind, i) || !file || !file[0])
+		return 0;
+
 	int n = nv_lib_load(kind, i, &paths);
+	if (n >= NV_LIB_MAX_ITEMS)
+	{
+		nv_lib_free(paths, n);
+		return 0;     /* full: more would not be loaded back */
+	}
 
 	for (int k = 0; k < n; k++)
 		if (strcmp(paths[k], file) == 0)
@@ -289,9 +310,50 @@ int nv_lib_add(int kind, int i, const char* file)
 	return 1;
 }
 
+/* adds many paths with one read and one write of the list (saving a whole queue) */
+int nv_lib_add_many(int kind, int i, char* const* add, int count)
+{
+	char** paths;
+	int added = 0;
+
+	if (!_valid_folder(kind, i))
+		return 0;
+
+	int n = nv_lib_load(kind, i, &paths);
+	char path[512];
+	_list_path(kind, names[kind][i], path, sizeof(path));
+	FILE* fp = fopen(path, "a");
+	if (!fp)
+	{
+		nv_lib_free(paths, n);
+		return 0;
+	}
+
+	for (int k = 0; k < count && n + added < NV_LIB_MAX_ITEMS; k++)
+	{
+		int dup = 0;
+		if (!add[k] || !add[k][0]) continue;
+		for (int j = 0; j < n && !dup; j++)
+			dup = strcmp(paths[j], add[k]) == 0;
+		for (int j = 0; j < k && !dup; j++)
+			dup = add[j] && strcmp(add[j], add[k]) == 0;
+		if (dup) continue;
+		fprintf(fp, "%s\n", add[k]);
+		added++;
+	}
+	fclose(fp);
+	nv_lib_free(paths, n);
+	counts[kind][i] = n + added;
+	return added;
+}
+
 int nv_lib_remove(int kind, int i, int item)
 {
 	char** paths;
+
+	if (!_valid_folder(kind, i))
+		return 0;
+
 	int n = nv_lib_load(kind, i, &paths);
 
 	if (item < 0 || item >= n)
@@ -303,7 +365,6 @@ int nv_lib_remove(int kind, int i, int item)
 	free(paths[item]);
 	paths[item] = NULL;
 	int ok = _write_list(kind, i, paths, n);
-	counts[kind][i] = n - 1;
 	nv_lib_free(paths, n);
 	return ok;
 }
@@ -312,7 +373,12 @@ int nv_lib_save_copies(int kind, int i)
 {
 	char dir[512], dst[1024];
 	char** paths;
-	int n = nv_lib_load(kind, i, &paths), copied = 0, failed = 0;
+	int copied = 0, failed = 0;
+
+	if (!_valid_folder(kind, i))
+		return 0;
+
+	int n = nv_lib_load(kind, i, &paths);
 
 	if (!n)
 	{
@@ -336,8 +402,12 @@ int nv_lib_save_copies(int kind, int i)
 		snprintf(dst, sizeof(dst), "%s%s", dir, base);
 		if (file_exists(dst) == SUCCESS || copy_file(paths[k], dst) == SUCCESS)
 		{
-			free(paths[k]);
-			paths[k] = strdup(dst);
+			char* saved = strdup(dst);
+			if (saved)
+			{
+				free(paths[k]);
+				paths[k] = saved;
+			}
 			copied++;
 		}
 		else
@@ -432,7 +502,8 @@ static void _push(vec_t* a, const char* s)
 		a->v = g;
 		a->cap = cap;
 	}
-	a->v[a->n++] = strdup(s);
+	if ((a->v[a->n] = strdup(s)) != NULL)
+		a->n++;
 }
 
 static void _scan_dir(const char* dir, int depth, vec_t* out)
@@ -520,7 +591,13 @@ void nv_lib_scan(void)
 
 int nv_lib_scanning(void)  { return scan_busy; }
 int nv_lib_scanned(void)   { return scan_done; }
-int nv_lib_all_count(int kind) { return all_n[kind]; }
+int nv_lib_all_count(int kind)
+{
+	pthread_mutex_lock(&scan_lock);
+	int n = all_n[kind];
+	pthread_mutex_unlock(&scan_lock);
+	return n;
+}
 
 /* copies the scan result (so it can be used while a rescan runs) */
 int nv_lib_all_load(int kind, char*** out)
@@ -528,12 +605,14 @@ int nv_lib_all_load(int kind, char*** out)
 	pthread_mutex_lock(&scan_lock);
 	int n = all_n[kind];
 	char** v = calloc(n ? n : 1, sizeof(char*));
+	int k = 0;
 	for (int i = 0; v && i < n; i++)
-		v[i] = strdup(all_items[kind][i]);
+		if ((v[k] = strdup(all_items[kind][i])) != NULL)
+			k++;
 	pthread_mutex_unlock(&scan_lock);
 
 	*out = v;
-	return v ? n : 0;
+	return v ? k : 0;
 }
 
 /* adds every song or video of a folder (not sub-folders) */
@@ -545,12 +624,29 @@ int nv_lib_add_folder(int kind, int i, const char* dir)
 	int n = 0;
 
 	if (!dp) return 0;
+	size_t dl = strlen(dir);
+	char** found = NULL;
+	int nf = 0, cap = 0;
 	while ((d = readdir(dp)) != NULL)
 		if (d->d_name[0] != '.' && nv_lib_kind_for(d->d_name) == kind)
 		{
-			snprintf(path, sizeof(path), "%s%s%s", dir, dir[strlen(dir) - 1] == '/' ? "" : "/", d->d_name);
-			n += nv_lib_add(kind, i, path);
+			if (nf == cap)
+			{
+				cap = cap ? cap * 2 : 64;
+				char** g = realloc(found, cap * sizeof(char*));
+				if (!g) break;
+				found = g;
+			}
+			snprintf(path, sizeof(path), "%s%s%s", dir, (dl && dir[dl - 1] == '/') ? "" : "/", d->d_name);
+			if ((found[nf] = strdup(path)) != NULL)
+				nf++;
 		}
 	closedir(dp);
+	if (nf)
+		qsort(found, nf, sizeof(char*), &_cmp);
+	n = nv_lib_add_many(kind, i, found, nf);
+	for (int k = 0; k < nf; k++)
+		free(found[k]);
+	free(found);
 	return n;
 }

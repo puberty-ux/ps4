@@ -28,7 +28,14 @@
 #define DL_MAX      48
 #define DL_LIST     APOLLO_PATH "downloads.txt"
 
-static nv_dl_t jobs[DL_MAX];
+/*
+ * Each job lives in its own allocation and the list holds pointers, so
+ * removing an entry only moves pointers: the job the worker thread is
+ * downloading never moves in memory. (With an array of structs, removing
+ * an earlier entry shifted the running job under the worker, which then
+ * wrote into the wrong entry and used freed URLs.)
+ */
+static nv_dl_t* jobs[DL_MAX];
 static int job_count = 0;
 static int next_id = 1;
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
@@ -47,7 +54,7 @@ static void _save(void)
 
 	for (int i = 0; i < job_count; i++)
 	{
-		nv_dl_t* j = &jobs[i];
+		nv_dl_t* j = jobs[i];
 		int st = j->state == DL_RUNNING ? DL_PAUSED : j->state;
 		fprintf(f, "job|%d|%d|%d|%llu|%s|%s|%s\n", st, j->kind, j->install, (unsigned long long) j->total, j->tid, j->title, j->dest);
 		for (int u = 0; u < j->n_urls; u++)
@@ -66,16 +73,18 @@ static void _load(void)
 	while (fgets(line, sizeof(line), f))
 	{
 		line[strcspn(line, "\r\n")] = 0;
-		if (!strncmp(line, "job|", 4) && job_count < DL_MAX)
+		if (!strncmp(line, "job|", 4) && job_count >= DL_MAX)
+			j = NULL;          /* its url| lines must not land on the previous job */
+		else if (!strncmp(line, "job|", 4))
 		{
 			char* p[8];
 			int n = 0;
-			for (char* t = strtok(line, "|"); t && n < 8; t = strtok(NULL, "|"))
+			char* save = NULL;
+			for (char* t = strtok_r(line, "|", &save); t && n < 8; t = strtok_r(NULL, "|", &save))
 				p[n++] = t;
-			if (n < 8) { j = NULL; continue; }
+			if (n < 8 || (j = calloc(1, sizeof(nv_dl_t))) == NULL) { j = NULL; continue; }
 
-			j = &jobs[job_count++];
-			memset(j, 0, sizeof(*j));
+			jobs[job_count++] = j;
 			j->id = next_id++;
 			j->state = atoi(p[1]);
 			j->kind = atoi(p[2]);
@@ -84,8 +93,11 @@ static void _load(void)
 			snprintf(j->tid, sizeof(j->tid), "%s", p[5]);
 			snprintf(j->title, sizeof(j->title), "%s", p[6]);
 			snprintf(j->dest, sizeof(j->dest), "%s", p[7]);
-			if (j->state == DL_RUNNING || j->state == DL_QUEUED)
+			if (j->state == DL_RUNNING || j->state == DL_QUEUED || j->state < DL_QUEUED || j->state > DL_INSTALLED)
 				j->state = DL_PAUSED;
+			if (j->kind < DL_KIND_FILE || j->kind > DL_KIND_GOLDHEN_PATCHES)
+				j->kind = DL_KIND_FILE;
+			j->seen_state = j->state;
 
 			struct stat st;
 			j->done = stat(j->dest, &st) == 0 ? (uint64_t) st.st_size : 0;
@@ -97,10 +109,37 @@ static void _load(void)
 			if (!url) continue;
 			*url++ = 0;
 			j->sizes[j->n_urls] = strtoull(size, NULL, 10);
-			j->urls[j->n_urls++] = strdup(url);
+			if ((j->urls[j->n_urls] = strdup(url)) != NULL)
+				j->n_urls++;
 		}
 	}
 	fclose(f);
+
+	/* a job without any link can't run */
+	for (int i = 0; i < job_count; )
+		if (!jobs[i]->n_urls)
+		{
+			free(jobs[i]);
+			memmove(&jobs[i], &jobs[i + 1], sizeof(nv_dl_t*) * (job_count - i - 1));
+			job_count--;
+		}
+		else
+			i++;
+}
+
+static void _free_job(nv_dl_t* j)
+{
+	for (int u = 0; u < j->n_urls; u++)
+		free(j->urls[u]);
+	free(j);
+}
+
+/* removes entry i of the list (lock held) */
+static void _drop(int i)
+{
+	_free_job(jobs[i]);
+	memmove(&jobs[i], &jobs[i + 1], sizeof(nv_dl_t*) * (job_count - i - 1));
+	job_count--;
 }
 
 /* ---------- the worker ---------- */
@@ -270,9 +309,9 @@ static void* _worker(void* arg)
 
 		pthread_mutex_lock(&lock);
 		for (int i = 0; i < job_count; i++)
-			if (jobs[i].state == DL_QUEUED)
+			if (jobs[i]->state == DL_QUEUED)
 			{
-				j = &jobs[i];
+				j = jobs[i];
 				j->state = DL_RUNNING;
 				running_id = j->id;
 				stop_flag = 0;
@@ -336,11 +375,15 @@ int nv_dl_add(const char* title, const char* tid, const char* dest, char* const*
 
 	/* the same file again: restart that entry instead */
 	for (int i = 0; i < job_count; i++)
-		if (!strcmp(jobs[i].dest, dest) && jobs[i].state != DL_RUNNING)
+		if (!strcmp(jobs[i]->dest, dest))
 		{
-			for (int u = 0; u < jobs[i].n_urls; u++) free(jobs[i].urls[u]);
-			memmove(&jobs[i], &jobs[i + 1], sizeof(nv_dl_t) * (job_count - i - 1));
-			job_count--;
+			if (jobs[i]->state == DL_RUNNING)
+			{
+				/* that file is being written right now: don't start a second writer */
+				pthread_mutex_unlock(&lock);
+				return -1;
+			}
+			_drop(i);
 			break;
 		}
 
@@ -348,11 +391,9 @@ int nv_dl_add(const char* title, const char* tid, const char* dest, char* const*
 	{
 		/* drop the oldest finished one */
 		for (int i = 0; i < job_count; i++)
-			if (jobs[i].state == DL_DONE || jobs[i].state == DL_INSTALLED || jobs[i].state == DL_CANCELLED)
+			if (jobs[i]->state == DL_DONE || jobs[i]->state == DL_INSTALLED || jobs[i]->state == DL_CANCELLED)
 			{
-				for (int u = 0; u < jobs[i].n_urls; u++) free(jobs[i].urls[u]);
-				memmove(&jobs[i], &jobs[i + 1], sizeof(nv_dl_t) * (job_count - i - 1));
-				job_count--;
+				_drop(i);
 				break;
 			}
 	}
@@ -362,39 +403,58 @@ int nv_dl_add(const char* title, const char* tid, const char* dest, char* const*
 		return -1;
 	}
 
-	nv_dl_t* j = &jobs[job_count++];
-	memset(j, 0, sizeof(*j));
+	nv_dl_t* j = calloc(1, sizeof(nv_dl_t));
+	if (!j)
+	{
+		pthread_mutex_unlock(&lock);
+		return -1;
+	}
+	jobs[job_count++] = j;
 	j->id = next_id++;
 	snprintf(j->title, sizeof(j->title), "%s", title);
+	/* '|' separates the fields in downloads.txt */
+	for (char* c = j->title; *c; c++)
+		if (*c == '|' || *c == '\n' || *c == '\r') *c = ' ';
 	snprintf(j->tid, sizeof(j->tid), "%s", tid ? tid : "");
 	snprintf(j->dest, sizeof(j->dest), "%s", dest);
 	j->kind = kind;
 	j->install = install;
 	for (int u = 0; u < n; u++)
 	{
-		j->urls[u] = strdup(urls[u]);
-		j->sizes[u] = sizes ? sizes[u] : 0;
-		j->total += j->sizes[u];
+		if (!urls[u] || (j->urls[j->n_urls] = strdup(urls[u])) == NULL)
+			continue;
+		j->sizes[j->n_urls] = sizes ? sizes[u] : 0;
+		j->total += j->sizes[j->n_urls];
+		j->n_urls++;
 	}
-	j->n_urls = n;
+	if (j->n_urls != n)
+	{
+		/* a missing piece would make a broken file */
+		job_count--;
+		_free_job(j);
+		pthread_mutex_unlock(&lock);
+		return -1;
+	}
 	j->state = DL_QUEUED;
+	j->seen_state = DL_QUEUED;
+	int id = j->id;
 	unlink(dest);
 	_save();
 	pthread_mutex_unlock(&lock);
 
 	_kick();
-	return j->id;
+	return id;
 }
 
 int nv_dl_count(void)        { return job_count; }
-nv_dl_t* nv_dl_get(int i)    { return (i >= 0 && i < job_count) ? &jobs[job_count - 1 - i] : NULL; }   /* newest first */
+nv_dl_t* nv_dl_get(int i)    { return (i >= 0 && i < job_count) ? jobs[job_count - 1 - i] : NULL; }   /* newest first */
 int nv_dl_active(void)       { return running_id != 0; }
 
 int nv_dl_pending(void)
 {
 	int n = 0;
 	for (int i = 0; i < job_count; i++)
-		n += (jobs[i].state == DL_QUEUED || jobs[i].state == DL_RUNNING);
+		n += (jobs[i]->state == DL_QUEUED || jobs[i]->state == DL_RUNNING);
 	return n;
 }
 
@@ -445,14 +505,15 @@ void nv_dl_remove(nv_dl_t* j, int delete_file)
 		pthread_mutex_unlock(&lock);
 		return;
 	}
-	if (delete_file)
-		unlink(j->dest);
-	for (int u = 0; u < j->n_urls; u++)
-		free(j->urls[u]);
-	int i = (int)(j - jobs);
-	memmove(&jobs[i], &jobs[i + 1], sizeof(nv_dl_t) * (job_count - i - 1));
-	job_count--;
-	_save();
+	for (int i = 0; i < job_count; i++)
+		if (jobs[i] == j)
+		{
+			if (delete_file)
+				unlink(j->dest);
+			_drop(i);
+			_save();
+			break;
+		}
 	pthread_mutex_unlock(&lock);
 }
 
@@ -502,22 +563,31 @@ int nv_dl_finish(nv_dl_t* j)
 	return 1;
 }
 
+/* reacts once to each job's state change; the last seen state is kept in
+ * the job itself, so removing other entries can't make it react twice */
 void nv_dl_tick(void)
 {
-	static int last_states[DL_MAX];
-
 	for (int i = 0; i < job_count; i++)
 	{
-		nv_dl_t* j = &jobs[i];
-		if (j->state == DL_DONE && last_states[i] != DL_DONE)
+		nv_dl_t* j = jobs[i];
+		int st = j->state;
+		if (st == j->seen_state)
+			continue;
+
+		int was = j->seen_state;
+		j->seen_state = st;
+		if (st == DL_DONE)
 		{
 			if (j->install || j->kind == DL_KIND_GOLDHEN_PATCHES)
+			{
 				nv_dl_finish(j);
-			else
-				nv_toast("%s %s", _("Downloaded"), j->title);
+				j->seen_state = j->state;
+				/* nv_dl_finish can show a dialog; the list may have changed meanwhile */
+				return;
+			}
+			nv_toast("%s %s", _("Downloaded"), j->title);
 		}
-		else if (j->state == DL_FAILED && last_states[i] == DL_RUNNING)
+		else if (st == DL_FAILED && was == DL_RUNNING)
 			nv_toast("%s %s", _("Download failed:"), j->title);
-		last_states[i] = j->state;
 	}
 }

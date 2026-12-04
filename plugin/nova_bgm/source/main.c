@@ -46,9 +46,13 @@ attr_public uint32_t g_pluginVersion = 0x00000100;
 
 #define STATE_PATH  "/data/novavault/bgm.state"
 #define LIST_PATH   "/data/novavault/bgm.list"
+#define NOVA_TITLE  "NOVA00001"      /* Nova Vault plays its own music: stay out of it */
 #define RATE        48000
 #define GRAIN       1024
 #define MAX_TRACKS  1000
+#define MAX_CH      8
+#define SRC_FRAMES  4096             /* stereo frames in the resampler buffer */
+#define READ_FRAMES 2048             /* frames read from the decoder at a time */
 
 /* ------------------------------------------------------------------ */
 /*  small helpers                                                       */
@@ -71,23 +75,33 @@ static void notify(const char* fmt, ...)
 	sceKernelSendNotificationRequest(0, &req, sizeof(req), 0);
 }
 
-/* games are sandboxed: open files outside the sandbox (USB) for a moment */
-static FILE* open_file(const char* path, const char* mode)
+/*
+ * Games are sandboxed, but GoldHEN leaves /data reachable (its own plugins
+ * read /data/GoldHEN the same way), so Nova's state and list files are
+ * opened directly. Only a song that can't be opened like that (a USB drive)
+ * is opened by leaving the sandbox for that one call. Leaving the sandbox
+ * changes the whole game process for that moment, so it is kept to one
+ * open per song: the old version did it twice a second for the state file,
+ * and a game thread opening its own files in that moment could fail and
+ * crash the game (CE-34878-0).
+ */
+static FILE* open_data(const char* path, const char* mode)
 {
-	struct jailbreak_backup jb;
-	int jailed = sys_sdk_jailbreak(&jb) == 0;
-	FILE* f = fopen(path, mode);
-	if (jailed) sys_sdk_unjailbreak(&jb);
-	return f;
+	return fopen(path, mode);
 }
 
-static int rename_file(const char* a, const char* b)
+static FILE* open_song(const char* path)
 {
+	FILE* f = fopen(path, "rb");
+	if (f)
+		return f;
+
 	struct jailbreak_backup jb;
-	int jailed = sys_sdk_jailbreak(&jb) == 0;
-	int r = rename(a, b);
-	if (jailed) sys_sdk_unjailbreak(&jb);
-	return r;
+	if (sys_sdk_jailbreak(&jb) != 0)
+		return NULL;
+	f = fopen(path, "rb");
+	sys_sdk_unjailbreak(&jb);
+	return f;
 }
 
 /* ------------------------------------------------------------------ */
@@ -98,7 +112,7 @@ typedef struct
 {
 	unsigned serial;
 	char owner[8];
-	int playing, index, shuffle, volume;
+	int playing, index, shuffle, repeat, volume;
 	double pos;
 } state_t;
 
@@ -108,7 +122,7 @@ static int track_n = 0;
 static int read_state(state_t* s)
 {
 	char line[128];
-	FILE* f = open_file(STATE_PATH, "r");
+	FILE* f = open_data(STATE_PATH, "r");
 	memset(s, 0, sizeof(*s));
 	s->volume = 70;
 	if (!f) return 0;
@@ -123,22 +137,26 @@ static int read_state(state_t* s)
 		else if (!strcmp(line, "playing")) s->playing = atoi(v);
 		else if (!strcmp(line, "index")) s->index = atoi(v);
 		else if (!strcmp(line, "shuffle")) s->shuffle = atoi(v);
+		else if (!strcmp(line, "repeat")) s->repeat = atoi(v);
 		else if (!strcmp(line, "volume")) s->volume = atoi(v);
 		else if (!strcmp(line, "pos")) s->pos = atof(v);
 	}
 	fclose(f);
+	if (s->volume < 0) s->volume = 0;
+	if (s->volume > 100) s->volume = 100;
+	if (s->repeat < 0 || s->repeat > 2) s->repeat = 0;
 	return 1;
 }
 
 static void write_state(state_t* s)
 {
-	FILE* f = open_file(STATE_PATH ".tmp", "w");
+	FILE* f = open_data(STATE_PATH ".tmp", "w");
 	if (!f) return;
 	s->serial++;
-	fprintf(f, "serial=%u\nowner=game\nplaying=%d\nindex=%d\nshuffle=%d\nvolume=%d\npos=%.2f\n",
-		s->serial, s->playing, s->index, s->shuffle, s->volume, s->pos);
+	fprintf(f, "serial=%u\nowner=game\nplaying=%d\nindex=%d\nshuffle=%d\nrepeat=%d\nvolume=%d\npos=%.2f\n",
+		s->serial, s->playing, s->index, s->shuffle, s->repeat, s->volume, s->pos);
 	fclose(f);
-	rename_file(STATE_PATH ".tmp", STATE_PATH);
+	rename(STATE_PATH ".tmp", STATE_PATH);
 	snprintf(s->owner, sizeof(s->owner), "game");
 }
 
@@ -148,13 +166,13 @@ static void read_list(void)
 	for (int i = 0; i < track_n; i++) free(tracks[i]);
 	track_n = 0;
 
-	FILE* f = open_file(LIST_PATH, "r");
+	FILE* f = open_data(LIST_PATH, "r");
 	if (!f) return;
 	while (fgets(line, sizeof(line), f) && track_n < MAX_TRACKS)
 	{
 		line[strcspn(line, "\r\n")] = 0;
-		if (line[0] == '/')
-			tracks[track_n++] = strdup(line);
+		if (line[0] == '/' && (tracks[track_n] = strdup(line)) != NULL)
+			track_n++;
 	}
 	fclose(f);
 }
@@ -211,7 +229,7 @@ static void dec_close(dec_t* d)
 static int dec_open(dec_t* d, const char* path)
 {
 	memset(d, 0, sizeof(*d));
-	d->f = open_file(path, "rb");
+	d->f = open_song(path);
 	if (!d->f) return 0;
 
 	if (ends(path, ".mp3") || ends(path, ".mp2"))
@@ -251,7 +269,8 @@ static int dec_open(dec_t* d, const char* path)
 	else
 		goto fail;
 
-	if (d->rate <= 0 || d->ch <= 0) goto fail;
+	/* more than 8 channels would overflow the decode buffer (an OGG may have up to 255) */
+	if (d->rate < 8000 || d->rate > 384000 || d->ch <= 0 || d->ch > MAX_CH) goto fail;
 	return 1;
 
 fail:
@@ -274,18 +293,20 @@ static void dec_seek(dec_t* d, double sec)
 /* reads up to 'frames' frames as interleaved stereo s16 at the source rate */
 static int dec_read(dec_t* d, int16_t* out, int frames)
 {
-	static int16_t tmp[4096 * 8];
-	int ch = d->ch > 8 ? 8 : d->ch;
-	if (frames > 4096) frames = 4096;
+	static int16_t tmp[READ_FRAMES * MAX_CH];
+	int ch = d->ch;
+	if (frames > READ_FRAMES) frames = READ_FRAMES;
+	if (ch <= 0 || ch > MAX_CH) return 0;
 	int got = 0;
 
 	switch (d->type)
 	{
-	case D_MP3:  got = (int)(mp3dec_ex_read(&d->mp3, tmp, (size_t) frames * d->ch) / d->ch); break;
+	case D_MP3:  got = (int)(mp3dec_ex_read(&d->mp3, tmp, (size_t) frames * ch) / ch); break;
 	case D_FLAC: got = (int) drflac_read_pcm_frames_s16(d->flac, frames, tmp); break;
 	case D_WAV:  got = (int) drwav_read_pcm_frames_s16(&d->wav, frames, tmp); break;
-	case D_OGG:  got = stb_vorbis_get_samples_short_interleaved(d->ogg, d->ch, tmp, frames * d->ch); break;
+	case D_OGG:  got = stb_vorbis_get_samples_short_interleaved(d->ogg, ch, tmp, frames * ch); break;
 	}
+	if (got > frames) got = frames;
 
 	for (int i = 0; i < got; i++)
 	{
@@ -293,8 +314,8 @@ static int dec_read(dec_t* d, int16_t* out, int frames)
 			out[i * 2] = out[i * 2 + 1] = tmp[i];
 		else
 		{
-			out[i * 2] = tmp[i * d->ch];
-			out[i * 2 + 1] = tmp[i * d->ch + 1];
+			out[i * 2] = tmp[i * ch];
+			out[i * 2 + 1] = tmp[i * ch + 1];
 		}
 	}
 	return got;
@@ -347,23 +368,26 @@ static int read_combo(void)
 	return 0;
 }
 
-static int next_index(void)
+/* the song after this one; track_n (past the end) means stop */
+static int next_index(int manual)
 {
-	if (track_n <= 1) return st.index + 1;
-	if (st.shuffle)
+	if (track_n <= 0) return 0;
+	if (!manual && st.repeat == 2) return st.index;           /* repeat this song */
+	if (st.shuffle && track_n > 1)
 	{
 		int n;
 		do n = rand() % track_n; while (n == st.index);
 		return n;
 	}
-	return st.index + 1;
+	if (st.index + 1 < track_n) return st.index + 1;
+	return (manual || st.repeat == 1) ? 0 : track_n;           /* wrap with repeat all */
 }
 
 static void* player(void* arg)
 {
-	static int16_t src[4096 * 2], out[GRAIN * 2];
+	static int16_t src[SRC_FRAMES * 2], out[GRAIN * 2];
 	static dec_t d;
-	int port = -1;
+	int port = -1, fails = 0;
 	(void) arg;
 
 	memset(&d, 0, sizeof(d));
@@ -405,7 +429,7 @@ static void* player(void* arg)
 		}
 		else if (combo == 2 && track_n)
 		{
-			st.index = next_index() % track_n;
+			st.index = next_index(1) % track_n;
 			st.pos = 0;
 			st.playing = 1;
 			open_index = -1;
@@ -425,12 +449,22 @@ static void* player(void* arg)
 			if (st.index < 0 || st.index >= track_n) st.index = 0;
 			if (!dec_open(&d, tracks[st.index]))
 			{
-				/* can't play this one (format or missing): skip it */
-				st.index = next_index();
-				if (st.index >= track_n) { st.playing = 0; write_state(&st); }
+				/* can't play this one (format or missing): skip it, and stop
+				 * once every song failed in a row instead of trying forever */
+				if (++fails >= track_n || st.repeat == 2)
+				{
+					fails = 0;
+					st.playing = 0;
+					write_state(&st);
+					notify("\xE2\x99\xAB %s", "Nova Vault: these songs can't play in games (MP3, FLAC, WAV, OGG only)");
+				}
+				else
+					st.index = next_index(1) % track_n;
 				st.pos = 0;
+				sceKernelUsleep(50 * 1000);
 				continue;
 			}
+			fails = 0;
 			if (st.pos > 1) dec_seek(&d, st.pos);
 			open_index = st.index;
 			src_n = src_pos = 0;
@@ -450,7 +484,8 @@ static void* player(void* arg)
 		int i = 0, ended = 0;
 		while (i < GRAIN)
 		{
-			if (src_pos + 1 >= src_n)
+			/* refill until two source frames around the read position exist */
+			while (src_pos + 1 >= src_n)
 			{
 				/* keep the last frame for interpolation */
 				if (src_n > 0)
@@ -460,10 +495,12 @@ static void* player(void* arg)
 					src_pos -= src_n - 1;
 					src_n = 1;
 				}
-				int got = dec_read(&d, src + src_n * 2, 2048);
+				int room = SRC_FRAMES - src_n;
+				int got = dec_read(&d, src + src_n * 2, room < READ_FRAMES ? room : READ_FRAMES);
 				if (got <= 0) { ended = 1; break; }
 				src_n += got;
 			}
+			if (ended) break;
 			int16_t* a = src + src_pos * 2;
 			int16_t* b = a + 2;
 			for (int c = 0; c < 2; c++)
@@ -481,7 +518,7 @@ static void* player(void* arg)
 
 		if (ended)
 		{
-			st.index = next_index();
+			st.index = next_index(0);
 			st.pos = 0;
 			if (st.index >= track_n) { st.index = 0; st.playing = 0; }
 			open_index = -1;
@@ -505,15 +542,24 @@ static void* player(void* arg)
 }
 
 static pthread_t thread;
+static int thread_ok = 0;
 
 int32_t attr_public plugin_load(int32_t argc, const char* argv[])
 {
 	(void) argc; (void) argv;
+	struct proc_info info;
+
+	/* GoldHEN's [default] section loads plugins into every app, Nova Vault
+	 * included: Nova has its own player, two would play over each other */
+	memset(&info, 0, sizeof(info));
+	if (sys_sdk_proc_info(&info) == 0 && !strncmp(info.titleid, NOVA_TITLE, 9))
+		return 0;
+
 	pthread_attr_t attr;
 	quit = 0;
 	pthread_attr_init(&attr);
 	pthread_attr_setstacksize(&attr, 512 * 1024);
-	pthread_create(&thread, &attr, player, NULL);
+	thread_ok = pthread_create(&thread, &attr, player, NULL) == 0;
 	pthread_attr_destroy(&attr);
 	return 0;
 }
@@ -522,7 +568,9 @@ int32_t attr_public plugin_unload(int32_t argc, const char* argv[])
 {
 	(void) argc; (void) argv;
 	quit = 1;
-	pthread_join(thread, NULL);
+	if (thread_ok)
+		pthread_join(thread, NULL);
+	thread_ok = 0;
 	return 0;
 }
 

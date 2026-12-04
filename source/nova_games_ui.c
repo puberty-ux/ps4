@@ -301,17 +301,26 @@ static void _load_mods(nv_game_t* g)
 		nv_mods_load(g, &mods);
 }
 
+/*
+ * Rebuilt every frame on purpose: the entries point into Apollo's HDD save
+ * list, which Apollo frees and reloads (Saves screen, copy, delete ...).
+ * A cached list kept pointers to freed entries. Walking a few hundred saves
+ * per frame costs nothing.
+ */
 static void _load_saves(nv_game_t* g)
 {
 	list_node_t* node;
 	save_entry_t* item;
 
-	if (saves_for == sel)
-		return;
-	saves_for = sel;
+	/* read the save list from disk only when the game changes (or it was freed) */
+	if (saves_for != sel)
+	{
+		saves_for = sel;
+		nv_ensure_hdd_saves();
+	}
 	game_saves_n = 0;
 
-	if (!nv_ensure_hdd_saves())
+	if (!hdd_saves.list)
 		return;
 
 	for (node = list_head(hdd_saves.list); (item = list_get(node)); node = list_next(node))

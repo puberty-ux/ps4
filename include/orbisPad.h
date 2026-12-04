@@ -43,6 +43,8 @@ void orbisPadFinish(void);
 OrbisPadConfig *orbisPadGetConf(void);
 bool orbisPadGetButtonHold(unsigned int filter);
 bool orbisPadIsDown(unsigned int filter);
+unsigned int orbisPadRawButtons(void);          /* without the left stick mapped to the d-pad */
+void orbisPadConsume(unsigned int mask);         /* hide these buttons from screens this frame */
 bool orbisPadGetButtonPressed(unsigned int filter);
 bool orbisPadGetButtonReleased(unsigned int filter);
 unsigned int orbisPadGetCurrentButtonsPressed(void);

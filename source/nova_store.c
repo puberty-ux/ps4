@@ -165,7 +165,7 @@ static int _json(const char* p, const char* end, const char* key, char* out, siz
 
 static nv_app_t* apps = NULL;
 static int app_n = 0;
-static volatile int cat_state = 0;    /* 0 idle, 1 loading, 2 ready, 3 failed */
+static volatile int cat_state = 0;    /* 0 idle, 1 loading, 2 ready, 3 failed, 4 downloaded (read it on the main thread) */
 static pthread_mutex_t cat_lock = PTHREAD_MUTEX_INITIALIZER;
 
 static char* _col(sqlite3_stmt* st, int i)
@@ -283,14 +283,24 @@ static void* _catalog_thread(void* arg)
 		}
 	}
 
-	cat_state = _load_db() ? 2 : 3;
+	/* the database is read on the main thread (_finish_load): Apollo's sqlite
+	 * helper registers its memory VFS on every open and the main thread opens
+	 * save / app databases too, so two threads must not use it at once */
+	cat_state = 4;
 	return NULL;
+}
+
+static void _finish_load(void)
+{
+	if (cat_state == 4)
+		cat_state = _load_db() ? 2 : 3;
 }
 
 void nv_store_load(int force)
 {
 	pthread_t t;
-	if (cat_state == 1) return;
+	_finish_load();
+	if (cat_state == 1 || cat_state == 4) return;
 	if (cat_state == 2 && !force) return;
 	cat_state = 1;
 	if (pthread_create(&t, NULL, &_catalog_thread, (void*)(intptr_t) force) == 0)
@@ -299,8 +309,8 @@ void nv_store_load(int force)
 		cat_state = 3;
 }
 
-int nv_store_state(void)        { return cat_state; }
-int nv_store_count(void)        { return cat_state == 2 ? app_n : 0; }
+int nv_store_state(void)        { _finish_load(); return cat_state == 4 ? 1 : cat_state; }
+int nv_store_count(void)        { _finish_load(); return cat_state == 2 ? app_n : 0; }
 nv_app_t* nv_store_app(int i)   { return (cat_state == 2 && i >= 0 && i < app_n) ? &apps[i] : NULL; }
 
 /* full download link of an app */
@@ -322,9 +332,13 @@ static char cover_tex_tid[16] = "";
 
 int nv_load_texture(const char* path, png_texture* out);
 
+/* the thread gets its own copy: the catalog can be reloaded (and the app
+ * list freed) while a cover is still downloading */
+typedef struct { char tid[16]; char image[sizeof(((nv_app_t*) 0)->image)]; } cover_job_t;
+
 static void* _cover_thread(void* arg)
 {
-	nv_app_t* a = arg;
+	cover_job_t* a = arg;
 	char path[256], url[512];
 
 	snprintf(path, sizeof(path), COVER_DIR "%s.png", a->tid);
@@ -334,7 +348,10 @@ static void* _cover_thread(void* arg)
 		else snprintf(url, sizeof(url), "%s/%s", STORE_URL, a->image[0] == '/' ? a->image + 1 : a->image);
 		_get_file(url, path);
 	}
+	pthread_mutex_lock(&cat_lock);
 	snprintf(cover_ready, sizeof(cover_ready), "%s", a->tid);
+	pthread_mutex_unlock(&cat_lock);
+	free(a);
 	cover_busy = 0;
 	return NULL;
 }
@@ -348,7 +365,10 @@ struct t_png_texture* nv_store_cover(nv_app_t* a)
 		return cover_tex.texture ? &cover_tex : NULL;
 
 	/* the file is ready: make the texture on this (the render) thread */
-	if (!strcmp(cover_ready, a->tid))
+	pthread_mutex_lock(&cat_lock);
+	int ready = !strcmp(cover_ready, a->tid);
+	pthread_mutex_unlock(&cat_lock);
+	if (ready)
 	{
 		if (cover_tex.texture) SDL_DestroyTexture(cover_tex.texture);
 		memset(&cover_tex, 0, sizeof(cover_tex));
@@ -361,12 +381,20 @@ struct t_png_texture* nv_store_cover(nv_app_t* a)
 	if (!cover_busy && strcmp(cover_want, a->tid) && a->image[0])
 	{
 		pthread_t t;
+		cover_job_t* job = calloc(1, sizeof(cover_job_t));
+		if (!job)
+			return NULL;
+		snprintf(job->tid, sizeof(job->tid), "%s", a->tid);
+		snprintf(job->image, sizeof(job->image), "%s", a->image);
 		snprintf(cover_want, sizeof(cover_want), "%s", a->tid);
 		cover_busy = 1;
-		if (pthread_create(&t, NULL, &_cover_thread, a) == 0)
+		if (pthread_create(&t, NULL, &_cover_thread, job) == 0)
 			pthread_detach(t);
 		else
+		{
 			cover_busy = 0;
+			free(job);
+		}
 	}
 	return NULL;
 }
@@ -528,9 +556,11 @@ int nv_update_download(nv_update_t* u)
 		if (_json(obj, end, "url", url, sizeof(url)) && url[0])
 		{
 			_json(obj, end, "fileSize", fs, sizeof(fs));
-			urls[n] = strdup(url);
-			sizes[n] = strtoull(fs, NULL, 10);
-			n++;
+			if ((urls[n] = strdup(url)) != NULL)
+			{
+				sizes[n] = strtoull(fs, NULL, 10);
+				n++;
+			}
 		}
 		p = end + 1;
 		while (*p == ' ' || *p == '\n' || *p == '\r' || *p == '\t') p++;

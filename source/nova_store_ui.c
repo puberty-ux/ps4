@@ -152,6 +152,9 @@ static void _app_download(nv_app_t* a, int install)
 	char url[512], dest[512], title[160];
 	char* urls[1] = { url };
 
+	if (!a)
+		return;
+
 	nv_store_package_url(a, url, sizeof(url));
 	snprintf(dest, sizeof(dest), APOLLO_PATH "downloads/%s-%s.pkg", a->tid, a->version[0] ? a->version : "app");
 	snprintf(title, sizeof(title), "%s %s", a->name, a->version);
@@ -258,6 +261,7 @@ static void _draw_row(int i, int x, int y, int w, float a)
 	if (tab == T_APPS)
 	{
 		nv_app_t* p = nv_store_app(view[i]);
+		if (!p) return;
 		_tile(p->name, p->tid, x + 30, y + 12, 60, a);
 		nv_tx_fit(x + 111, y + 13, w - 150, p->name, NV_PX_SMALL + 1, 1, nv_alpha(NV_TEXT, a));
 		snprintf(buf, sizeof(buf), "%s%s%s \xC2\xB7 %s", p->author, p->author[0] ? " \xC2\xB7 " : "", p->version, _(cat_names[p->cat]));
@@ -347,7 +351,9 @@ static void _draw_detail(int x, int y, int w, int h, float a)
 				nv_empty(x + w / 2, y + h / 2 - 40, NVI_DOWNLOAD, _("Homebrew apps"), _("Pick an app on the left."), a);
 			return;
 		}
-		nv_app_t* p = nv_store_app(view[sel]);
+		nv_app_t* p = (sel >= 0 && sel < view_n) ? nv_store_app(view[sel]) : NULL;
+		if (!p)
+			return;
 		png_texture* cov = nv_store_cover(p);
 		nv_shadow(x + 33, y + 33, 210, 210, 36, a);
 		if (cov)
@@ -371,7 +377,7 @@ static void _draw_detail(int x, int y, int w, int h, float a)
 	}
 	else if (tab == T_UPDATES)
 	{
-		if (sel <= 0)
+		if (sel <= 0 || !nv_update(sel - 1))
 		{
 			nv_tile(NVI_CHEATS, x + 33, y + 33, 144, 0xFFC04DFF, 0xFF7A1AFF, a);
 			nv_tx(x + 204, y + 48, _("GoldHEN game patches"), NV_PX_H2, 1, nv_alpha(NV_TEXT, a));
@@ -426,7 +432,7 @@ static void _draw_detail(int x, int y, int w, int h, float a)
 	}
 	else
 	{
-		if (sel <= 0)
+		if (sel <= 0 || !nv_dl_get(sel - 1))
 		{
 			nv_tile(NVI_LINK, x + 33, y + 33, 144, 0x64D2FFFF, 0x0A84FFFF, a);
 			nv_tx(x + 204, y + 48, _("Downloads"), NV_PX_H2, 1, nv_alpha(NV_TEXT, a));
@@ -452,7 +458,7 @@ static void _draw_detail(int x, int y, int w, int h, float a)
 			if (j->state == DL_RUNNING)
 			{
 				_speed(j->speed, sp, sizeof(sp));
-				if (j->total && j->speed > 1)
+				if (j->total > j->done && j->speed > 1)
 				{
 					int left = (int)((j->total - j->done) / j->speed);
 					snprintf(buf, sizeof(buf), "%s \xC2\xB7 %d:%02d %s", sp, left / 60, left % 60, _("left"));

@@ -18,6 +18,7 @@
 #include <sys/types.h>
 #include <sys/stat.h>
 #include <sys/socket.h>
+#include <sys/time.h>
 #include <netinet/in.h>
 #include <arpa/inet.h>
 #include <stdint.h>
@@ -38,6 +39,10 @@ static int web_fd = -1;
 static int web_port_num = 8080;
 static volatile uint32_t web_activity = 0;
 static char web_event[160] = "";
+static char web_event_copy[160] = "";
+static SDL_mutex* web_event_lock = NULL;
+
+#define WEB_THREAD_STACK (256 * 1024)
 
 static const char page[] =
 "<!doctype html><html><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>"
@@ -88,9 +93,12 @@ static const char page[] =
 "window.onhashchange=()=>{cur=decodeURIComponent(location.hash.slice(1))||'/';if(!cur.endsWith('/'))cur+='/';load()};quick();load();"
 "</script></body></html>";
 
+/* written by the client threads, read by the UI */
 static void _event(const char* fmt, const char* arg)
 {
+	if (web_event_lock) SDL_LockMutex(web_event_lock);
 	snprintf(web_event, sizeof(web_event), fmt, arg ? arg : "");
+	if (web_event_lock) SDL_UnlockMutex(web_event_lock);
 	web_activity = SDL_GetTicks();
 }
 
@@ -251,7 +259,7 @@ static void _list(int fd, const char* dir)
 	free(out);
 }
 
-static void _download(int fd, const char* path, const char* headers)
+static void _download(int fd, const char* path, const char* headers, int head_only)
 {
 	struct stat st;
 	char head[768];
@@ -300,6 +308,12 @@ static void _download(int fd, const char* path, const char* headers)
 	n += snprintf(head + n, sizeof(head) - n, "\r\n");
 	_send_all(fd, head, n);
 
+	if (head_only)
+	{
+		fclose(fp);
+		return;
+	}
+
 	char* buf = malloc(WEB_BUF);
 	if (buf && len)
 	{
@@ -326,13 +340,18 @@ static void _upload(int fd, const char* query, const char* headers, char* body, 
 
 	_query(query, "path", dir, sizeof(dir));
 	_query(query, "name", name, sizeof(name));
-	if (!_safe(dir) || !name[0] || strchr(name, '/'))
+	if (!_safe(dir) || !name[0] || strchr(name, '/') || !strcmp(name, "..") || !strcmp(name, "."))
 	{
 		_reply(fd, 400, "Bad Request", "text/plain", "bad path");
 		return;
 	}
 
 	snprintf(path, sizeof(path), "%s%s%s", dir, dir[strlen(dir) - 1] == '/' ? "" : "/", name);
+	if (nv_path_protected(path))
+	{
+		_reply(fd, 403, "Forbidden", "text/plain", "protected system folder");
+		return;
+	}
 	FILE* fp = fopen(path, "wb");
 	if (!fp)
 	{
@@ -350,9 +369,10 @@ static void _upload(int fd, const char* query, const char* headers, char* body, 
 	char* buf = malloc(WEB_BUF);
 	while (buf && done < total && web_on)
 	{
-		ssize_t n = recv(fd, buf, WEB_BUF, 0);
+		size_t want = total - done < WEB_BUF ? (size_t)(total - done) : WEB_BUF;
+		ssize_t n = recv(fd, buf, want, 0);
 		if (n <= 0) break;
-		fwrite(buf, 1, n, fp);
+		if (fwrite(buf, 1, n, fp) != (size_t) n) break;     /* disk full */
 		done += n;
 		web_activity = SDL_GetTicks();
 	}
@@ -370,7 +390,7 @@ static int _client(void* data)
 	size_t len = 0;
 	char* end = NULL;
 
-	web_clients++;
+	__sync_fetch_and_add(&web_clients, 1);
 	web_activity = SDL_GetTicks();
 
 	while (len < sizeof(req) - 1)
@@ -407,7 +427,7 @@ static int _client(void* data)
 		else if ((!strcmp(method, "GET") || !strcmp(method, "HEAD")) && !strncmp(target, "/dl/", 4))
 		{
 			_url_decode(target);
-			_download(fd, target + 3, req);
+			_download(fd, target + 3, req, !strcmp(method, "HEAD"));
 		}
 		else if (!strcmp(method, "PUT") && !strcmp(target, "/up"))
 			_upload(fd, q, req, body, have);
@@ -416,7 +436,7 @@ static int _client(void* data)
 			char dir[768], name[256], path[1024];
 			_query(q, "path", dir, sizeof(dir));
 			_query(q, "name", name, sizeof(name));
-			if (_safe(dir) && name[0] && !strchr(name, '/'))
+			if (_safe(dir) && name[0] && !strchr(name, '/') && strcmp(name, "..") && strcmp(name, "."))
 			{
 				snprintf(path, sizeof(path), "%s%s%s/", dir, dir[strlen(dir) - 1] == '/' ? "" : "/", name);
 				mkdirs(path);
@@ -430,7 +450,7 @@ static int _client(void* data)
 	}
 
 	close(fd);
-	web_clients--;
+	__sync_fetch_and_sub(&web_clients, 1);
 	return 0;
 }
 
@@ -457,8 +477,17 @@ static int _server(void* data)
 			continue;
 		}
 
-		snprintf(web_event, sizeof(web_event), "Connected: %s", inet_ntoa(addr.sin_addr));
-		SDL_Thread* t = SDL_CreateThread(&_client, "nv_web_client", (void*)(intptr_t) fd);
+		/* no SIGPIPE when a browser hangs up mid-video (it does that on every seek),
+		 * and a silent client gives up after 30 s instead of holding a thread */
+		struct timeval tv = { 30, 0 };
+		char ip[INET_ADDRSTRLEN] = "?";
+		nv_socket_safe(fd);
+		setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+		setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+		inet_ntop(AF_INET, &addr.sin_addr, ip, sizeof(ip));
+		_event("Connected: %s", ip);
+
+		SDL_Thread* t = SDL_CreateThreadWithStackSize(&_client, "nv_web_client", WEB_THREAD_STACK, (void*)(intptr_t) fd);
 		if (t)
 			SDL_DetachThread(t);
 		else
@@ -474,6 +503,8 @@ int nv_web_start(int port)
 
 	if (web_on)
 		return 1;
+	if (!web_event_lock)
+		web_event_lock = SDL_CreateMutex();
 
 	web_fd = socket(AF_INET, SOCK_STREAM, 0);
 	if (web_fd < 0)
@@ -495,9 +526,9 @@ int nv_web_start(int port)
 	web_port_num = port;
 	web_on = 1;
 	web_activity = SDL_GetTicks();
-	snprintf(web_event, sizeof(web_event), "Waiting for a phone or PC");
+	_event("Waiting for a phone or PC%s", "");
 
-	SDL_Thread* t = SDL_CreateThread(&_server, "nv_web", NULL);
+	SDL_Thread* t = SDL_CreateThreadWithStackSize(&_server, "nv_web", WEB_THREAD_STACK, NULL);
 	if (!t)
 	{
 		nv_web_stop();
@@ -515,13 +546,19 @@ void nv_web_stop(void)
 	shutdown(web_fd, SHUT_RDWR);
 	close(web_fd);
 	web_fd = -1;
-	snprintf(web_event, sizeof(web_event), "Stopped");
+	_event("Stopped%s", "");
 }
 
 int nv_web_running(void)            { return web_on; }
 int nv_web_port(void)               { return web_port_num; }
 int nv_web_clients(void)            { return web_clients; }
-const char* nv_web_last_event(void) { return web_event; }
+const char* nv_web_last_event(void)
+{
+	if (web_event_lock) SDL_LockMutex(web_event_lock);
+	snprintf(web_event_copy, sizeof(web_event_copy), "%s", web_event);
+	if (web_event_lock) SDL_UnlockMutex(web_event_lock);
+	return web_event_copy;
+}
 
 int nv_web_minutes_left(void)
 {

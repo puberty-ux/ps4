@@ -115,15 +115,15 @@ static void _date(time_t t, char* out, size_t size)
 
 static void _date_fmt(time_t t, char* out, size_t size)
 {
+	/* localtime_r: localtime() returns one shared buffer (the FTP threads use it too) and can return NULL */
 	time_t now = time(NULL);
-	struct tm tm_now = *localtime(&now);
-	struct tm* tm = localtime(&t);
-	if (tm && tm->tm_year == tm_now.tm_year)
-		strftime(out, size, "%d %b %H:%M", tm);
-	else if (tm)
-		strftime(out, size, "%d %b %Y", tm);
-	else
+	struct tm tm_now, tm;
+	if (!localtime_r(&t, &tm))
 		snprintf(out, size, "-");
+	else if (localtime_r(&now, &tm_now) && tm.tm_year == tm_now.tm_year)
+		strftime(out, size, "%d %b %H:%M", &tm);
+	else
+		strftime(out, size, "%d %b %Y", &tm);
 }
 
 static void _file_tile(const nv_file_t* f, int x, int y, int s, float a)
@@ -139,7 +139,8 @@ static void _breadcrumb(int x, int y, int maxw, float a)
 	int n = 0;
 
 	snprintf(path, sizeof(path), "%s", nv_files_cwd());
-	for (char* p = strtok(path, "/"); p && n < 32; p = strtok(NULL, "/"))
+	char* save = NULL;
+	for (char* p = strtok_r(path, "/", &save); p && n < 32; p = strtok_r(NULL, "/", &save))
 		parts[n++] = p;
 
 	/* show the last few parts that fit */
@@ -345,7 +346,7 @@ static void _draw(void)
 		int ids[ACT_COUNT];
 		int n = nv_files_actions(sel, ids);
 		if (n > 14) n = 14;
-		if (act_sel >= n) act_sel = n - 1;
+		if (act_sel >= n) act_sel = n ? n - 1 : 0;
 		int gy = ty + 84, gw = (pw - 9) / 2, gh = 51;
 		for (int i = 0; i < n; i++)
 		{
@@ -432,6 +433,10 @@ void nv_menu_files(void)
 	}
 
 	int count = nv_files_count();
+
+	/* the list can shrink under the cursor (delete, paste, FTP): keep the cursor on a real row */
+	if (sel >= count) sel = count ? count - 1 : 0;
+	if (sel < 0) sel = 0;
 
 	if (pick_on && !ctx.open)
 	{
@@ -530,6 +535,7 @@ void nv_menu_files(void)
 		int ids[ACT_COUNT];
 		int n = nv_files_actions(sel, ids);
 		if (n > 14) n = 14;
+		if (act_sel >= n) act_sel = n ? n - 1 : 0;
 
 		if (orbisPadGetButtonHold(ORBIS_PAD_BUTTON_UP) && act_sel >= 2) act_sel -= 2;
 		else if (orbisPadGetButtonHold(ORBIS_PAD_BUTTON_DOWN) && act_sel + 2 < n) act_sel += 2;
@@ -540,7 +546,7 @@ void nv_menu_files(void)
 		}
 		else if (orbisPadGetButtonHold(ORBIS_PAD_BUTTON_RIGHT) && act_sel % 2 == 0 && act_sel + 1 < n) act_sel++;
 		else if (orbisPadGetButtonPressed(ORBIS_PAD_BUTTON_CIRCLE)) focus = 1;
-		else if (orbisPadGetButtonPressed(ORBIS_PAD_BUTTON_CROSS) && n)
+		else if (orbisPadGetButtonPressed(ORBIS_PAD_BUTTON_CROSS) && n && act_sel < n)
 		{
 			_run(ids[act_sel]);
 			if (menu_id != MENU_NOVA_FILES) return;
@@ -578,7 +584,9 @@ void nv_menu_files(void)
 		{
 			nv_file_t* f = nv_files_get(sel);
 			nv_press();
-			if (f->is_dir)
+			if (!f)
+				;
+			else if (f->is_dir)
 			{
 				nv_files_enter(sel);
 				_visit(nv_files_cwd());

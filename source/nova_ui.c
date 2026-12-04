@@ -1095,7 +1095,7 @@ void nv_menu_open(nv_menu_t* m, const char* title)
 
 void nv_menu_add(nv_menu_t* m, int id, int icon, const char* label, int danger)
 {
-	if (m->count >= 24) return;
+	if (m->count >= NV_MENU_MAX) return;
 	m->ids[m->count] = id;
 	m->icons[m->count] = icon;
 	m->danger[m->count] = danger;
@@ -1106,6 +1106,20 @@ void nv_menu_add(nv_menu_t* m, int id, int icon, const char* label, int danger)
 int nv_menu_input(nv_menu_t* m)
 {
 	if (!m->open) return -1;
+
+	/* an empty menu can only be closed (and must not divide by zero below) */
+	if (m->count <= 0)
+	{
+		if (orbisPadGetButtonPressed(ORBIS_PAD_BUTTON_CIRCLE) || orbisPadGetButtonPressed(ORBIS_PAD_BUTTON_TRIANGLE) ||
+			orbisPadGetButtonPressed(ORBIS_PAD_BUTTON_CROSS))
+		{
+			m->open = 0;
+			return -2;
+		}
+		return -1;
+	}
+	if (m->sel < 0 || m->sel >= m->count)
+		m->sel = 0;
 
 	if (orbisPadGetButtonHold(ORBIS_PAD_BUTTON_UP))
 		m->sel = (m->sel + m->count - 1) % m->count;
@@ -1131,7 +1145,16 @@ void nv_menu_draw(nv_menu_t* m, int x, int y)
 	m->t = nv_spring(m->t * 100, 100, 26) / 100.0f;
 	float a = m->t;
 	int row = 60, w = 540;
-	int h = 78 + m->count * row + 18;
+	int vis = m->count < NV_MENU_VISIBLE ? m->count : NV_MENU_VISIBLE;
+	int h = 78 + vis * row + 18;
+
+	/* long lists scroll so the selection stays in view */
+	int first = (int)(m->scroll + 0.5f);
+	if (m->sel < first) first = m->sel;
+	if (m->sel >= first + vis) first = m->sel - vis + 1;
+	if (first > m->count - vis) first = m->count - vis;
+	if (first < 0) first = 0;
+	m->scroll = nv_spring(m->scroll, first, 22);
 
 	if (y + h > NV_BOTTOM) y = NV_BOTTOM - h;
 	if (y < NV_TOP) y = NV_TOP;
@@ -1145,13 +1168,25 @@ void nv_menu_draw(nv_menu_t* m, int x, int y)
 	nv_tx_fit(x + 30, y + 24, w - 60, m->title, NV_PX_TINY, 1, nv_alpha(NV_FAINT, a));
 
 	int ry = y + 72;
-	nv_row_sel(30, x + 12, ry + m->sel * row, w - 24, row - 6, 14, a);
-	for (int i = 0; i < m->count; i++)
+	float sc = m->scroll;
+	SDL_Rect clip = { x, ry - 4, w, vis * row + 4 };
+	SDL_RenderSetClipRect(renderer, &clip);
+	nv_row_sel(30, x + 12, ry + (int)((m->sel - sc) * row), w - 24, row - 6, 14, a);
+	for (int i = (int) sc; i < m->count && i <= (int) sc + vis; i++)
 	{
+		int iy = ry + (int)((i - sc) * row);
 		uint32_t c = m->danger[i] ? NV_DANGER_TEXT : NV_TEXT;
 		if (m->icons[i] >= 0)
-			nv_icon(m->icons[i], x + 30, ry + i * row + 14, 27, nv_alpha(c, a));
-		nv_tx(x + 78, ry + i * row + 13, m->labels[i], NV_PX_BODY - 1, i == m->sel, nv_alpha(c, a));
+			nv_icon(m->icons[i], x + 30, iy + 14, 27, nv_alpha(c, a));
+		nv_tx_fit(x + 78, iy + 13, w - 108, m->labels[i], NV_PX_BODY - 1, i == m->sel, nv_alpha(c, a));
+	}
+	SDL_RenderSetClipRect(renderer, NULL);
+	if (m->count > vis)
+	{
+		/* scroll bar */
+		int track = vis * row - 12, bar = track * vis / m->count;
+		int by = ry + 6 + (int)((track - bar) * (sc / (float)(m->count - vis)));
+		nv_fill_round(x + w - 12, by, 5, bar, 2, nv_alpha(0xFFFFFF40, a));
 	}
 }
 

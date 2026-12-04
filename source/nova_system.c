@@ -11,6 +11,8 @@
 #include <fcntl.h>
 #include <unistd.h>
 #include <sys/ioctl.h>
+#include <sys/socket.h>
+#include <pthread.h>
 #include <orbis/libkernel.h>
 #include <orbis/NetCtl.h>
 #include <SDL2/SDL.h>
@@ -267,21 +269,49 @@ int nv_free_space_mb(const char* path, uint64_t* total_mb)
 	return (int)(((uint64_t)(st.f_bavail > 0 ? st.f_bavail : 0) * st.f_bsize) / (1024 * 1024));
 }
 
-const char* nv_local_ip(void)
+/*
+ * The IP is asked for by the UI and by FTP client threads (PASV). The
+ * cached value is only touched under a lock, and every caller gets its own
+ * copy: nv_local_ip_r() for threads, nv_local_ip() for the UI thread.
+ */
+void nv_local_ip_r(char* out, size_t size)
 {
+	static pthread_mutex_t ip_lock = PTHREAD_MUTEX_INITIALIZER;
 	static char ip[32] = "";
 	static uint32_t last = 0;
 	OrbisNetCtlInfo info;
 
-	if (ip[0] && SDL_GetTicks() - last < 5000)
-		return ip;
+	pthread_mutex_lock(&ip_lock);
+	if (!ip[0] || SDL_GetTicks() - last >= 5000)
+	{
+		last = SDL_GetTicks();
+		memset(&info, 0, sizeof(info));
+		if (sceNetCtlGetInfo(ORBIS_NET_CTL_INFO_IP_ADDRESS, &info) < 0 || !info.ip_address[0])
+			snprintf(ip, sizeof(ip), "%s", "Not connected");
+		else
+			snprintf(ip, sizeof(ip), "%s", info.ip_address);
+	}
+	snprintf(out, size, "%s", ip);
+	pthread_mutex_unlock(&ip_lock);
+}
 
-	last = SDL_GetTicks();
-	memset(&info, 0, sizeof(info));
-	if (sceNetCtlGetInfo(ORBIS_NET_CTL_INFO_IP_ADDRESS, &info) < 0 || !info.ip_address[0])
-		snprintf(ip, sizeof(ip), "%s", "Not connected");
-	else
-		snprintf(ip, sizeof(ip), "%s", info.ip_address);
+/* UI thread only */
+const char* nv_local_ip(void)
+{
+	static char ui_ip[32];
+	nv_local_ip_r(ui_ip, sizeof(ui_ip));
+	return ui_ip;
+}
 
-	return ip;
+#ifndef SO_NOSIGPIPE
+#define SO_NOSIGPIPE 0x0800      /* FreeBSD (the PS4 kernel) */
+#endif
+
+/* a socket that answers a phone or PC: writing to it after the other side
+ * hung up returns an error instead of raising SIGPIPE */
+void nv_socket_safe(int fd)
+{
+	int on = 1;
+	if (fd >= 0)
+		setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof(on));
 }

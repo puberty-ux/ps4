@@ -245,7 +245,8 @@ int nv_cheats_lookup(const char* title_id, nv_cheat_ref_t* out, int max)
 		if (!data)
 			continue;
 
-		for (char* line = strtok(data, "\r\n"); line && n < max; line = strtok(NULL, "\r\n"))
+		char* save = NULL;
+		for (char* line = strtok_r(data, "\r\n", &save); line && n < max; line = strtok_r(NULL, "\r\n", &save))
 		{
 			char* eq = strchr(line, '=');
 			if (!eq || strncmp(line, title_id, idlen) != 0 || line[idlen] != '_')

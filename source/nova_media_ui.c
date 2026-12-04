@@ -290,7 +290,7 @@ static void _draw_library(void)
 		}
 		nv_tile(kicon, x + 30 - big, ry + 12 - big, 60 + big * 2, c1, c2, ra);
 		nv_tx_fit(x + 111, ry + 13, w - 150, nv_lib_name(kind, FOLDER(i)), NV_PX_SMALL + 1, 1, nv_alpha(NV_TEXT, ra));
-		int c = nv_lib_items(kind, FOLDER(i));
+		int c = nv_lib_item_count(kind, FOLDER(i));
 		snprintf(buf, sizeof(buf), "%d %s", c, kind == LIB_MUSIC ? (c == 1 ? _("song") : _("songs")) : (c == 1 ? _("video") : _("videos")));
 		nv_tx(x + 111, ry + 47, buf, NV_PX_CAPS + 1, 0, nv_alpha(NV_MUTED, ra));
 	}
@@ -431,12 +431,12 @@ void nv_menu_library(void)
 	{
 		int r = nv_menu_input(&ctx);
 		if (r == 0) _play_item(isel, 0);
-		else if (r == 1)
+		else if (r == 1 && fsel >= 2)
 		{
 			if (nv_lib_remove(kind, FOLDER(fsel), isel))
 				_load_items(1);
 		}
-		else if (r == 2)
+		else if (r == 2 && isel < item_n)
 		{
 			char dir[1024];
 			snprintf(dir, sizeof(dir), "%s", items[isel]);
@@ -446,8 +446,15 @@ void nv_menu_library(void)
 			nv_set_menu(MENU_NOVA_FILES);
 			return;
 		}
-		else if (r == 3)
+		else if (r == 3 && isel < item_n)
 			nv_lib_add_dialog(items[isel]);
+		else if ((r == 4 || r == 5) && isel < item_n)
+		{
+			int q = nv_music_enqueue(items[isel], r == 4);
+			if (q == 2) nv_toast("%s", _("Playing"));
+			else if (q == 1) nv_toast("%s", r == 4 ? _("Plays next") : _("Added to the queue"));
+			else nv_toast("%s", _("Could not add it to the queue"));
+		}
 		if (menu_id != MENU_NOVA_LIBRARY) return;
 		_draw_library();
 		return;
@@ -540,6 +547,11 @@ void nv_menu_library(void)
 		{
 			nv_menu_open(&ctx, _base(items[isel]));
 			nv_menu_add(&ctx, 0, NVI_PLAY, _("Play"), 0);
+			if (kind == LIB_MUSIC && item_ok[isel])
+			{
+				nv_menu_add(&ctx, 4, NVI_NEXT, _("Play next"), 0);
+				nv_menu_add(&ctx, 5, NVI_LIST, _("Add to queue"), 0);
+			}
 			if (fsel >= 2)
 				nv_menu_add(&ctx, 1, NVI_CLOSE, _("Remove from this folder"), 1);
 			else
@@ -566,11 +578,17 @@ void nv_library_enter(void)
 
 /* ===================================================================== */
 /*  Now Playing                                                           */
+/*                                                                        */
+/*  Left: the player (art, progress, controls, volume). Right: the queue. */
+/*  Triangle opens song options: play next, move, remove, save the queue  */
+/*  as a Library folder, shuffle / repeat, clear.                         */
 /* ===================================================================== */
 
 static int mu_sel = 0;
 static float mu_scroll = 0;
-static int mu_focus = 1;   /* 0 controls, 1 queue */
+static nv_menu_t mu_ctx;
+
+enum { Q_PLAY, Q_PLAY_NEXT, Q_UP, Q_DOWN, Q_REMOVE, Q_SHUFFLE, Q_REPEAT, Q_SAVE, Q_CLEAR };
 
 static void _mu_time(double s, char* out, size_t size)
 {
@@ -597,6 +615,19 @@ static void _mu_fmt(const char* file, char* out, size_t size)
 	out[n] = 0;
 }
 
+static const char* _repeat_name(int m)
+{
+	return m == NV_REPEAT_ALL ? _("Repeat: all songs") : m == NV_REPEAT_ONE ? _("Repeat: this song") : _("Repeat: off");
+}
+
+static void _volume_step(int d)
+{
+	char t[48];
+	nv_music_set_volume(nv_music_volume() + d);
+	snprintf(t, sizeof(t), "%s %d%%", _("Volume"), nv_music_volume());
+	nv_music_hud(t, 1);
+}
+
 static void _draw_music(void)
 {
 	float a = nv_screen_t();
@@ -610,7 +641,7 @@ static void _draw_music(void)
 	int x = NV_MAIN_X, y = NV_TOP + dy, w = 690, h = NV_BOTTOM - NV_TOP;
 	nv_glass(x, y, w, h, NV_RADIUS, a);
 
-	int art = 420, ax = x + (w - art) / 2, ay = y + 48;
+	int art = 390, ax = x + (w - art) / 2, ay = y + 42;
 	nv_shadow(ax, ay, art, art, 48, a);
 	nv_fill_round_vgrad(ax, ay, art, art, 48, nv_alpha(0xFF6FAEFF, a), nv_alpha(0x7C3AEDFF, a));
 	{
@@ -618,13 +649,13 @@ static void _draw_music(void)
 		float t = nv_time();
 		int playing = nv_music_active() && !nv_music_paused();
 		float beat = playing ? 0.5f + 0.5f * sinf(t * 7.5f) : 0;
-		nv_fill_circle(ax + art / 2, ay + art / 2, 150 + (int)(beat * 10), nv_alpha(0x0000002E, a));
-		nv_fill_circle(ax + art / 2, ay + art / 2, 108 + (int)(beat * 6), nv_alpha(0xFFFFFF14, a));
+		nv_fill_circle(ax + art / 2, ay + art / 2, 140 + (int)(beat * 10), nv_alpha(0x0000002E, a));
+		nv_fill_circle(ax + art / 2, ay + art / 2, 100 + (int)(beat * 6), nv_alpha(0xFFFFFF14, a));
 		for (int b = 0; b < 7; b++)
 		{
 			float v = playing ? 0.25f + 0.75f * fabsf(sinf(t * (3.1f + b * 0.9f) + b * 1.3f)) : 0.2f + 0.05f * (b % 3);
-			int bh = (int)(150 * v);
-			nv_fill_round(ax + art / 2 - 7 * 15 + b * 30 - 6, ay + art / 2 + 75 - bh, 18, bh, 9, nv_alpha(0xFFFFFFE6, a));
+			int bh = (int)(140 * v);
+			nv_fill_round(ax + art / 2 - 7 * 14 + b * 28 - 6, ay + art / 2 + 70 - bh, 17, bh, 8, nv_alpha(0xFFFFFFE6, a));
 		}
 	}
 
@@ -639,45 +670,67 @@ static void _draw_music(void)
 		fmt[0] = 0;
 	}
 
-	int ty = ay + art + 36;
+	int ty = ay + art + 30;
 	nv_tx_fit(x + 54, ty, w - 108, title, NV_PX_H3 + 4, 1, nv_alpha(NV_TEXT, a));
 	if (cur >= 0)
 		snprintf(buf, sizeof(buf), "%s \xC2\xB7 %s", nv_music_folder(), fmt);
 	else
-		snprintf(buf, sizeof(buf), "%s", nv_music_error()[0] ? nv_music_error() : _("Pick a song on the right"));
-	nv_tx_fit(x + 54, ty + 54, w - 108, buf, NV_PX_SMALL - 1, 0, nv_alpha(NV_MUTED, a));
+		snprintf(buf, sizeof(buf), "%s", nv_music_error()[0] ? nv_music_error() : _("Pick a song in Files or the Library"));
+	nv_tx_fit(x + 54, ty + 52, w - 108, buf, NV_PX_SMALL - 1, 0, nv_alpha(NV_MUTED, a));
 
 	double pos = nv_music_pos(), len = nv_music_len();
-	nv_progress(x + 54, ty + 114, w - 108, 9, len > 0 ? (float)(pos / len) : 0, nv_alpha(0xFFFFFFFF, a));
+	float frac = len > 0 ? (float)(pos / len) : 0;
+	if (frac > 1) frac = 1;
+	nv_progress(x + 54, ty + 108, w - 108, 9, frac, nv_alpha(0xFFFFFFFF, a));
 	_mu_time(pos, t1, sizeof(t1));
-	if (len > 0) { _mu_time(len - pos, t2 + 1, sizeof(t2) - 1); t2[0] = '-'; }
+	if (len > 0) { _mu_time(len > pos ? len - pos : 0, t2 + 1, sizeof(t2) - 1); t2[0] = '-'; }
 	else snprintf(t2, sizeof(t2), "--:--");
-	nv_tx(x + 54, ty + 138, t1, NV_PX_TINY - 1, 0, nv_alpha(NV_FAINT, a));
-	nv_tx_r(x + w - 54, ty + 138, t2, NV_PX_TINY - 1, 0, nv_alpha(NV_FAINT, a));
+	nv_tx(x + 54, ty + 130, t1, NV_PX_TINY - 1, 0, nv_alpha(NV_FAINT, a));
+	nv_tx_r(x + w - 54, ty + 130, t2, NV_PX_TINY - 1, 0, nv_alpha(NV_FAINT, a));
 
-	int cy = ty + 228, cx = x + w / 2;
+	/* controls: shuffle, previous, play / pause, next, repeat */
+	int cy = ty + 214, cx = x + w / 2;
+	int rep = nv_music_repeat();
 	nv_icon(NVI_SHUFFLE, cx - 255, cy - 18, 36, nv_alpha(nv_music_shuffle() ? 0xFF9ACBFF : NV_MUTED, a));
 	nv_icon(NVI_PREV, cx - 144, cy - 24, 48, nv_alpha(0xFFFFFFFF, a));
 	nv_fill_circle(cx, cy, 54, nv_alpha(0xFFFFFFFF, a));
 	nv_icon((cur >= 0 && !nv_music_paused()) ? NVI_PAUSE : NVI_PLAY, cx - 27, cy - 27, 54, nv_alpha(NV_INK, a));
 	nv_icon(NVI_NEXT, cx + 96, cy - 24, 48, nv_alpha(0xFFFFFFFF, a));
-	nv_icon(NVI_CLOSE, cx + 219, cy - 18, 36, nv_alpha(NV_MUTED, a));
+	nv_icon(NVI_REPEAT, cx + 219, cy - 18, 36, nv_alpha(rep ? 0xFF9ACBFF : NV_MUTED, a));
+	if (rep == NV_REPEAT_ONE)
+	{
+		nv_fill_circle(cx + 255, cy - 18, 11, nv_alpha(0xFF9ACBFF, a));
+		nv_tx_c(cx + 255, cy - 29, "1", NV_PX_CAPS - 2, 1, nv_alpha(NV_INK, a));
+	}
 
-	nv_tx_wrap(x + 54, y + h - 90, w - 108, nv_cfg.game_music
-		? _("Keeps playing in games too: press the PS button and start a game. In a game, L3 + R3 pauses, hold both for the next song.")
-		: _("Keeps playing on other screens. To keep it playing in games, turn on Settings > Media > Music in games."),
+	/* volume */
+	int vy = cy + 84, vol = nv_music_volume();
+	nv_icon(NVI_VOLUME, x + 54, vy - 14, 28, nv_alpha(NV_MUTED, a));
+	nv_progress(x + 102, vy - 4, w - 102 - 150, 8, vol / 100.0f, nv_alpha(0xFF9ACBFF, a));
+	snprintf(buf, sizeof(buf), "%d%%", vol);
+	nv_tx_r(x + w - 108, vy - 14, buf, NV_PX_TINY - 1, 1, nv_alpha(NV_TEXT2, a));
+	nv_tx_r(x + w - 54, vy - 14, "L2 R2", NV_PX_CAPS - 2, 0, nv_alpha(NV_FAINT, a));
+
+	nv_tx_wrap(x + 54, y + h - 84, w - 108, nv_cfg.game_music
+		? _("Keeps playing in games too: in a game, L3 + R3 pauses, hold both for the next song.")
+		: _("Press L3 anywhere in Nova Vault to come back here. Hold L3 and press up / down for volume."),
 		NV_PX_TINY - 1, 0, nv_alpha(NV_FAINT, a), 27, 2);
 
 	/* queue */
 	int qx = x + w + 24, qw = NV_MAIN_R - qx;
 	nv_glass(qx, y, qw, h, NV_RADIUS, a);
-	nv_tx(qx + 33, y + 27, _("Music"), NV_PX_H2, 1, nv_alpha(NV_TEXT, a));
-	snprintf(buf, sizeof(buf), "%s \xC2\xB7 %d %s", nv_music_folder(), count, count == 1 ? _("song") : _("songs"));
+	nv_tx(qx + 33, y + 27, _("Queue"), NV_PX_H2, 1, nv_alpha(NV_TEXT, a));
+	if (count)
+		snprintf(buf, sizeof(buf), "%s \xC2\xB7 %d %s%s%s", nv_music_folder(), count, count == 1 ? _("song") : _("songs"),
+			nv_music_shuffle() ? " \xC2\xB7 " : "", nv_music_shuffle() ? _("shuffle") : "");
+	else
+		snprintf(buf, sizeof(buf), "%s", _("Empty: add songs with \"Add to queue\" in Files or the Library"));
 	nv_tx_fit(qx + 33, y + 84, qw - 66, buf, NV_PX_TINY, 0, nv_alpha(NV_MUTED, a));
 
 	int rh = 69, ly = y + 144, lh = h - 144 - 84, visible = lh / rh;
 	nv_fill_rect(qx + 33, ly - 12, qw - 66, 2, nv_alpha(0xFFFFFF14, a));
 
+	if (mu_sel >= count) mu_sel = count ? count - 1 : 0;
 	int target = (int) mu_scroll;
 	if (mu_sel < target) target = mu_sel;
 	if (mu_sel >= target + visible) target = mu_sel - visible + 1;
@@ -694,7 +747,7 @@ static void _draw_music(void)
 		int on = (i == cur);
 
 		if (on)
-			nv_icon(nv_music_paused() ? NVI_PAUSE : NVI_VOLUME, qx + 45, ry + 19, 27, nv_alpha(0xFF9ACBFF, a));
+			_eq_bars(qx + 46, ry + 18, 27, 0xFF9ACBFF, a);
 		else
 		{
 			snprintf(buf, sizeof(buf), "%d", i + 1);
@@ -706,16 +759,145 @@ static void _draw_music(void)
 		nv_tx_r(qx + qw - 48, ry + 20, fmt, NV_PX_TINY, 1, nv_alpha(NV_FAINT, a));
 	}
 	SDL_RenderSetClipRect(renderer, NULL);
+
+	nv_hints(qx + 33, NV_BOTTOM - 48,
+		"\x10 Play    \x12 Options    L1 / R1 Prev / Next    \xE2\x86\x90 \xE2\x86\x92 Skip    L2 / R2 Volume    \x11 Stop    \x13 Back", 1.0f);
+
+	if (mu_ctx.open)
+		nv_menu_draw(&mu_ctx, qx + qw / 2 - 270, y + 150);
+}
+
+static void _open_queue_menu(void)
+{
+	int count = nv_music_count();
+	char t[96];
+
+	if (count)
+	{
+		_mu_title(nv_music_track(mu_sel), t, sizeof(t));
+		nv_menu_open(&mu_ctx, t);
+		nv_menu_add(&mu_ctx, Q_PLAY, NVI_PLAY, mu_sel == nv_music_current() ? _("Play from the start") : _("Play now"), 0);
+		if (mu_sel != nv_music_current() && nv_music_current() >= 0)
+			nv_menu_add(&mu_ctx, Q_PLAY_NEXT, NVI_NEXT, _("Play next"), 0);
+		if (mu_sel > 0)
+			nv_menu_add(&mu_ctx, Q_UP, NVI_CHEVRON, _("Move up"), 0);
+		if (mu_sel < count - 1)
+			nv_menu_add(&mu_ctx, Q_DOWN, NVI_CHEVRON, _("Move down"), 0);
+		nv_menu_add(&mu_ctx, Q_REMOVE, NVI_CLOSE, _("Remove from the queue"), 1);
+	}
+	else
+		nv_menu_open(&mu_ctx, _("Queue"));
+
+	nv_menu_add(&mu_ctx, Q_SHUFFLE, NVI_SHUFFLE, nv_music_shuffle() ? _("Shuffle: on") : _("Shuffle: off"), 0);
+	nv_menu_add(&mu_ctx, Q_REPEAT, NVI_REPEAT, _repeat_name(nv_music_repeat()), 0);
+	if (count)
+	{
+		nv_menu_add(&mu_ctx, Q_SAVE, NVI_FOLDER_PLUS, _("Save the queue as a playlist"), 0);
+		nv_menu_add(&mu_ctx, Q_CLEAR, NVI_TRASH, _("Clear the queue"), 1);
+	}
+	nv_row_sel_snap(30);
+}
+
+static void _queue_action(int id)
+{
+	char name[64];
+
+	switch (id)
+	{
+	case Q_PLAY:
+		nv_music_select(mu_sel);
+		break;
+
+	case Q_PLAY_NEXT:
+	{
+		/* move the song right after the one playing */
+		int c = nv_music_current(), i = mu_sel;
+		if (c < 0) break;
+		while (i > c + 1) i = nv_music_move(i, -1);
+		while (i < c) { i = nv_music_move(i, +1); c = nv_music_current(); }
+		mu_sel = i;
+		nv_toast("%s", _("Plays next"));
+		break;
+	}
+
+	case Q_UP:
+		mu_sel = nv_music_move(mu_sel, -1);
+		break;
+
+	case Q_DOWN:
+		mu_sel = nv_music_move(mu_sel, +1);
+		break;
+
+	case Q_REMOVE:
+		nv_music_remove(mu_sel);
+		if (mu_sel >= nv_music_count()) mu_sel = nv_music_count() ? nv_music_count() - 1 : 0;
+		break;
+
+	case Q_SHUFFLE:
+		nv_music_set_shuffle(!nv_music_shuffle());
+		nv_music_hud(nv_music_shuffle() ? _("Shuffle on") : _("Shuffle off"), 0);
+		break;
+
+	case Q_REPEAT:
+		nv_music_set_repeat((nv_music_repeat() + 1) % 3);
+		nv_music_hud(_repeat_name(nv_music_repeat()), 0);
+		break;
+
+	case Q_SAVE:
+		snprintf(name, sizeof(name), "%s", _("My playlist"));
+		if (!osk_dialog_get_text(_("Playlist name"), name, sizeof(name)))
+			break;
+		{
+			int n = nv_music_save_queue(name);
+			if (n < 0)
+				show_message("%s\n\n%s", _("That name can't be used for a playlist."), _("Use letters and numbers, without / \\ : * ? \" < > |"));
+			else
+				nv_toast("%d %s %s", n, n == 1 ? _("song saved to") : _("songs saved to"), name);
+		}
+		break;
+
+	case Q_CLEAR:
+		if (show_dialog(DIALOG_TYPE_YESNO, "%s", _("Stop the music and clear the queue?")))
+		{
+			nv_music_clear();
+			mu_sel = 0;
+		}
+		break;
+	}
+}
+
+static void _music_back(void)
+{
+	if (!nv_cfg.bg_music)
+		nv_music_stop();
+	int back = last_menu_id[MENU_NOVA_MUSIC];
+	nv_set_menu(back == MENU_NOVA_MUSIC ? MENU_MAIN_SCREEN : back);
 }
 
 void nv_menu_music(void)
 {
 	int count = nv_music_count();
 
+	if (mu_ctx.open)
+	{
+		int r = nv_menu_input(&mu_ctx);
+		if (r >= 0)
+		{
+			_queue_action(r);
+			if (menu_id != MENU_NOVA_MUSIC) return;
+		}
+		_draw_music();
+		return;
+	}
+
 	if (orbisPadGetButtonPressed(ORBIS_PAD_BUTTON_L1))
 		nv_music_prev();
 	else if (orbisPadGetButtonPressed(ORBIS_PAD_BUTTON_R1))
 		nv_music_next();
+	else if (orbisPadGetButtonHold(ORBIS_PAD_BUTTON_L2))
+		_volume_step(-5);
+	else if (orbisPadGetButtonHold(ORBIS_PAD_BUTTON_R2))
+		_volume_step(+5);
 	else if (orbisPadGetButtonHold(ORBIS_PAD_BUTTON_UP) && count)
 		mu_sel = (mu_sel + count - 1) % count;
 	else if (orbisPadGetButtonHold(ORBIS_PAD_BUTTON_DOWN) && count)
@@ -734,26 +916,144 @@ void nv_menu_music(void)
 	else if (orbisPadGetButtonHold(ORBIS_PAD_BUTTON_RIGHT))
 		nv_music_seek(nv_cfg.skip_seconds);
 	else if (orbisPadGetButtonPressed(ORBIS_PAD_BUTTON_TRIANGLE))
-		nv_music_set_shuffle(!nv_music_shuffle());
+		_open_queue_menu();
 	else if (orbisPadGetButtonPressed(ORBIS_PAD_BUTTON_SQUARE))
 		nv_music_stop();
 	else if (orbisPadGetButtonPressed(ORBIS_PAD_BUTTON_CIRCLE))
 	{
-		if (!nv_cfg.bg_music)
-			nv_music_stop();
-		int back = last_menu_id[MENU_NOVA_MUSIC];
-		nv_set_menu(back == MENU_NOVA_MUSIC ? MENU_MAIN_SCREEN : back);
+		_music_back();
 		return;
 	}
 
 	_draw_music();
-	nv_hints(NV_MAIN_X + 690 + 24 + 33, NV_BOTTOM - 48,
-		"\x10 Play / Pause    L1 / R1 Prev / Next    \xE2\x86\x90 \xE2\x86\x92 Skip    \x12 Shuffle    \x11 Stop    \x13 Back", 1.0f);
-	(void) mu_focus;
 }
 
 void nv_music_enter(void)
 {
 	mu_sel = nv_music_current() >= 0 ? nv_music_current() : 0;
 	mu_scroll = mu_sel > 4 ? mu_sel - 4 : 0;
+	mu_ctx.open = 0;
+}
+
+/* ===================================================================== */
+/*  Global music keys (work on every Nova screen)                         */
+/*                                                                        */
+/*   L3 (tap)              open Now Playing / go back where you were      */
+/*   L3 held + up / down   volume                                         */
+/*   L3 held + left/right  previous / next song                           */
+/*   R3                    pause / play (main loop)                       */
+/* ===================================================================== */
+
+static char hud_text[160] = "";
+static uint32_t hud_at = 0;
+static int hud_volume = 0;
+
+void nv_music_hud(const char* text, int show_volume)
+{
+	snprintf(hud_text, sizeof(hud_text), "%s", text ? text : "");
+	hud_at = SDL_GetTicks();
+	if (!hud_at) hud_at = 1;
+	hud_volume = show_volume;
+}
+
+void nv_music_hud_draw(void)
+{
+	if (!hud_at)
+		return;
+	uint32_t d = SDL_GetTicks() - hud_at;
+	if (d > 1700)
+	{
+		hud_at = 0;
+		return;
+	}
+
+	float a = d < 150 ? d / 150.0f : d > 1350 ? (1700 - d) / 350.0f : 1.0f;
+	int tw = nv_tx_w(hud_text, NV_PX_SMALL, 1);
+	int w = hud_volume ? 480 : tw + 120;
+	if (w > 1100) w = 1100;
+	int h = 72, x = (SCREEN_WIDTH - w) / 2, y = NV_TOP + 12;
+
+	nv_shadow(x, y, w, h, 36, a);
+	nv_fill_round(x, y, w, h, 36, nv_alpha(0x262B42F5, a));
+	nv_stroke_round(x, y, w, h, 36, 2, nv_alpha(0xFFFFFF26, a));
+	nv_fill_circle(x + 42, y + 36, 21, nv_alpha(0xFF2D55FF, a));
+	nv_icon(hud_volume ? NVI_VOLUME : NVI_MUSIC, x + 29, y + 23, 26, nv_alpha(0xFFFFFFFF, a));
+	if (hud_volume)
+	{
+		nv_tx(x + 84, y + 12, hud_text, NV_PX_TINY, 1, nv_alpha(NV_TEXT, a));
+		nv_progress(x + 84, y + 46, w - 120, 8, nv_music_volume() / 100.0f, nv_alpha(0xFF9ACBFF, a));
+	}
+	else
+		nv_tx_fit(x + 84, y + 21, w - 114, hud_text, NV_PX_SMALL, 1, nv_alpha(NV_TEXT, a));
+}
+
+/* screens the L3 shortcut may leave and come back to safely */
+static int _shortcut_allowed(int id)
+{
+	return id == MENU_MAIN_SCREEN || id == MENU_SETTINGS || (id >= MENU_NOVA_GAMES && id <= MENU_NOVA_STORE);
+}
+
+void nv_music_keys(void)
+{
+	static int l3_held = 0, l3_used = 0;
+	static unsigned prev_raw = 0;
+	static uint32_t rep_at = 0;
+	const unsigned dpad = ORBIS_PAD_BUTTON_UP | ORBIS_PAD_BUTTON_DOWN | ORBIS_PAD_BUTTON_LEFT | ORBIS_PAD_BUTTON_RIGHT;
+	unsigned raw = orbisPadRawButtons();
+	uint32_t now = SDL_GetTicks();
+
+	if (orbisPadIsDown(ORBIS_PAD_BUTTON_L3))
+	{
+		unsigned edge = raw & ~prev_raw;
+		if (!l3_held)
+		{
+			l3_held = 1;
+			l3_used = 0;
+		}
+
+		/* the real d-pad only: tilting the stick while clicking it changes nothing */
+		if (edge & (ORBIS_PAD_BUTTON_UP | ORBIS_PAD_BUTTON_DOWN))
+		{
+			_volume_step((edge & ORBIS_PAD_BUTTON_UP) ? 5 : -5);
+			rep_at = now + 320;
+			l3_used = 1;
+		}
+		else if ((raw & (ORBIS_PAD_BUTTON_UP | ORBIS_PAD_BUTTON_DOWN)) && now >= rep_at)
+		{
+			_volume_step((raw & ORBIS_PAD_BUTTON_UP) ? 5 : -5);
+			rep_at = now + 90;
+		}
+		else if (edge & (ORBIS_PAD_BUTTON_LEFT | ORBIS_PAD_BUTTON_RIGHT))
+		{
+			l3_used = 1;
+			if (nv_music_count())
+			{
+				if (edge & ORBIS_PAD_BUTTON_RIGHT) nv_music_next(); else nv_music_prev();
+				nv_music_hud((edge & ORBIS_PAD_BUTTON_RIGHT) ? _("Next song") : _("Previous song"), 0);
+			}
+			else
+				nv_music_hud(_("The queue is empty"), 0);
+		}
+
+		orbisPadConsume(dpad | ORBIS_PAD_BUTTON_L3);
+		prev_raw = raw;
+		return;
+	}
+
+	prev_raw = raw;
+	if (!l3_held)
+		return;
+
+	/* L3 was let go: a plain tap opens or closes Now Playing */
+	l3_held = 0;
+	if (l3_used || !_shortcut_allowed(menu_id))
+		return;
+
+	if (menu_id == MENU_NOVA_MUSIC)
+	{
+		mu_ctx.open = 0;
+		_music_back();
+	}
+	else
+		nv_set_menu(MENU_NOVA_MUSIC);
 }

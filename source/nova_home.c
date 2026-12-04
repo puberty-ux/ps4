@@ -336,7 +336,7 @@ void nv_home_draw(void)
 
 	if (home_focus == 0)
 		snprintf(buf, sizeof(buf), "\x10 %s    \x13 %s    \xE2\x86\x92 %s%s", _("Open"), _("Exit"), _("Continue card"),
-			nv_music_active() ? "    \x11 Now playing    OPTIONS Pause" : "");
+			nv_music_active() ? "    \x11 Now playing    OPTIONS Pause" : "    L3 Music player");
 	else
 		snprintf(buf, sizeof(buf), "\x10 %s    \xE2\x86\x90 \xE2\x86\x92 %s    \x13 %s", _("Open"), _("Move"), _("Back"));
 	nv_hints(cx + 6, NV_BOTTOM - 40, buf, 1.0f);

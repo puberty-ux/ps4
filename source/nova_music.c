@@ -2,6 +2,14 @@
  * Nova Vault - background music player (FFmpeg decode -> sceAudioOut).
  * Plays MP3, FLAC, M4A/AAC, OGG/Opus/Vorbis, WAV, AC3, WMA ... in its own
  * thread, so the music keeps going while the rest of the app is used.
+ * The play list is a queue: songs can be added, moved and removed while
+ * it plays, and it can be saved as a Library folder.
+ *
+ * Threading: the decode thread reads the queue (tracks, track_count, cur)
+ * only while holding 'lock'; the UI thread changes them only while holding
+ * it. Requests from the UI (skip_to, stop_req, seek_by, paused) are single
+ * ints the decode thread polls.
+ *
  * Copyright (C) 2026 puberty-ux and contributors. GPL-3.0.
  */
 #include <stdio.h>
@@ -21,6 +29,7 @@
 #include <libswresample/swresample.h>
 
 #include <SDL2/SDL.h>
+#include <mini18n.h>
 #include "saves.h"
 #include "nova.h"
 
@@ -28,13 +37,13 @@
 #define GRAIN       256
 #define MAX_TRACKS  1024
 
-static char  dir_path[512];          /* shown as "playing from" */
+static char  queue_title[512];       /* shown as "playing from" */
 static int   shuffle = 0;
+static int   repeat_mode = NV_REPEAT_OFF;
 static char* tracks[MAX_TRACKS];
 static int   track_count = 0;
 
-static volatile int cur = -1;
-static volatile int playing = 0;     /* 1 = sound is coming out */
+static volatile int cur = -1;        /* index of the loaded track, -1 = none */
 static volatile int paused = 0;
 static volatile int skip_to = -1;    /* track change request */
 static volatile double seek_by = 0;  /* seconds, request */
@@ -42,10 +51,13 @@ static volatile double pos_s = 0, dur_s = 0;
 static volatile int quit = 0;
 static volatile int stop_req = 0;    /* stop request */
 static volatile double seek_open = 0; /* start position of the next track opened */
-static int list_dirty = 0;
+static volatile int gain_q15 = 32768; /* software volume, 32768 = 100 % */
+static int bgm_list_dirty = 0;       /* the in-game plugin needs the new list */
+static int cfg_dirty = 0;            /* volume / repeat changed: save nova.cfg soon */
+static uint32_t cfg_changed = 0;
 
 static pthread_t thread;
-static int thread_up = 0;
+static volatile int thread_up = 0;
 static int audio_port = -1;
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static char err_text[128] = "";
@@ -84,20 +96,47 @@ static const char* _base(const char* p)
 	return b ? b + 1 : p;
 }
 
-static int _next_index(void)
+/* volume 0..100 -> Q15 gain on a squared curve (sounds even to the ear) */
+static void _apply_volume(int v)
 {
-	if (track_count <= 1)
-		return cur + 1;
-	if (shuffle)
-	{
-		int n;
-		do n = rand() % track_count; while (n == cur);
-		return n;
-	}
-	return cur + 1;
+	if (v < 0) v = 0;
+	if (v > 100) v = 100;
+	gain_q15 = (v * v * 32768) / 10000;
 }
 
-/* plays one file; returns 1 to go to the next track, 0 when stopped */
+/* the track that follows 'from' when a song ends by itself (lock held) */
+static int _auto_next(int from)
+{
+	if (track_count <= 0)
+		return -1;
+	if (repeat_mode == NV_REPEAT_ONE && from >= 0 && from < track_count)
+		return from;
+	if (shuffle && track_count > 1)
+	{
+		int n;
+		do n = rand() % track_count; while (n == from);
+		return n;
+	}
+	if (from + 1 < track_count)
+		return from + 1;
+	return repeat_mode == NV_REPEAT_ALL ? 0 : -1;
+}
+
+/* the track for the Next button: always moves on, wraps at the end (lock held) */
+static int _manual_next(int from)
+{
+	if (track_count <= 0)
+		return -1;
+	if (shuffle && track_count > 1)
+	{
+		int n;
+		do n = rand() % track_count; while (n == from);
+		return n;
+	}
+	return (from + 1) % track_count;
+}
+
+/* plays one file; returns 1 when it played, -1 when it couldn't be opened, 0 when quitting */
 static int _play_file(const char* path)
 {
 	AVFormatContext* fmt = NULL;
@@ -108,10 +147,16 @@ static int _play_file(const char* path)
 	int16_t out[GRAIN * 2];
 	int16_t* pcm = NULL;
 	int pcm_cap = 0, pcm_len = 0;   /* in stereo frames */
-	int aidx, ret = 1;
+	int aidx, ret = -1;
 
 	pos_s = 0;
 	dur_s = 0;
+
+	if (!pkt || !frm)
+	{
+		snprintf(err_text, sizeof(err_text), "%s", "Out of memory");
+		goto done;
+	}
 
 	if (avformat_open_input(&fmt, path, NULL, NULL) < 0 || avformat_find_stream_info(fmt, NULL) < 0)
 	{
@@ -142,6 +187,7 @@ static int _play_file(const char* path)
 	}
 
 	err_text[0] = 0;
+	ret = 1;
 	if (fmt->duration > 0)
 		dur_s = fmt->duration / (double) AV_TIME_BASE;
 
@@ -154,7 +200,6 @@ static int _play_file(const char* path)
 	seek_open = 0;
 
 	AVRational tb = fmt->streams[aidx]->time_base;
-	playing = 1;
 
 	while (!quit)
 	{
@@ -166,6 +211,7 @@ static int _play_file(const char* path)
 			double target = pos_s + seek_by;
 			seek_by = 0;
 			if (target < 0) target = 0;
+			if (dur_s > 0 && target > dur_s - 1) target = dur_s - 1;
 			if (av_seek_frame(fmt, -1, (int64_t)(target * AV_TIME_BASE), AVSEEK_FLAG_BACKWARD) >= 0)
 			{
 				avcodec_flush_buffers(dec);
@@ -183,9 +229,13 @@ static int _play_file(const char* path)
 		/* drain whole grains first */
 		if (pcm_len >= GRAIN)
 		{
+			int g = gain_q15;
 			memcpy(out, pcm, GRAIN * 4);
 			memmove(pcm, pcm + GRAIN * 2, (size_t)(pcm_len - GRAIN) * 4);
 			pcm_len -= GRAIN;
+			if (g != 32768)
+				for (int i = 0; i < GRAIN * 2; i++)
+					out[i] = (int16_t)(((int32_t) out[i] * g) >> 15);
 			if (audio_port > 0)
 				sceAudioOutOutput(audio_port, out);
 			else
@@ -199,8 +249,11 @@ static int _play_file(const char* path)
 			/* end of file: play what's left, padded with silence */
 			if (pcm_len > 0)
 			{
+				int g = gain_q15;
 				memset(out, 0, sizeof(out));
 				memcpy(out, pcm, (size_t) pcm_len * 4);
+				for (int i = 0; i < pcm_len * 2; i++)
+					out[i] = (int16_t)(((int32_t) out[i] * g) >> 15);
 				pcm_len = 0;
 				if (audio_port > 0) sceAudioOutOutput(audio_port, out);
 			}
@@ -212,10 +265,16 @@ static int _play_file(const char* path)
 			while (avcodec_receive_frame(dec, frm) >= 0)
 			{
 				int max_out = swr_get_out_samples(swr, frm->nb_samples);
+				if (max_out <= 0)
+					continue;
 				if (pcm_len + max_out > pcm_cap)
 				{
-					pcm_cap = pcm_len + max_out + 4096;
-					pcm = realloc(pcm, (size_t) pcm_cap * 4);
+					int cap = pcm_len + max_out + 4096;
+					int16_t* grown = realloc(pcm, (size_t) cap * 4);
+					if (!grown)
+						continue;          /* drop this frame rather than write through NULL */
+					pcm = grown;
+					pcm_cap = cap;
 				}
 				uint8_t* dst = (uint8_t*)(pcm + pcm_len * 2);
 				int n = swr_convert(swr, &dst, max_out, (const uint8_t**) frm->extended_data, frm->nb_samples);
@@ -233,14 +292,13 @@ static int _play_file(const char* path)
 		ret = 0;
 
 done:
-	playing = 0;
 	free(pcm);
 	swr_free(&swr);
 	avcodec_free_context(&dec);
 	avformat_close_input(&fmt);
 	av_frame_free(&frm);
 	av_packet_free(&pkt);
-	if (err_text[0])
+	if (ret < 0)
 		LOG("Music: %s (%s)", err_text, path);
 	return ret;
 }
@@ -248,6 +306,7 @@ done:
 static void* _thread(void* arg)
 {
 	char path[1024];
+	int fails = 0;
 	(void) arg;
 
 	while (!quit)
@@ -255,22 +314,25 @@ static void* _thread(void* arg)
 		pthread_mutex_lock(&lock);
 		if (skip_to >= 0)
 		{
-			cur = skip_to;
+			cur = skip_to < track_count ? skip_to : -1;
 			skip_to = -1;
+			stop_req = 0;
+			fails = 0;
 		}
 		int idx = cur;
-		if (idx >= 0 && idx < track_count)
+		int valid = idx >= 0 && idx < track_count;
+		if (valid)
 			snprintf(path, sizeof(path), "%s", tracks[idx]);
 		pthread_mutex_unlock(&lock);
 
-		if (idx < 0 || idx >= track_count)
+		if (!valid)
 		{
 			sceKernelUsleep(50000);
 			continue;
 		}
 
-		int next = _play_file(path);
-		if (!next)
+		int r = _play_file(path);
+		if (r == 0)
 			break;
 
 		pthread_mutex_lock(&lock);
@@ -282,12 +344,16 @@ static void* _thread(void* arg)
 		}
 		else if (skip_to < 0)
 		{
-			// end of track: go on to the next one, stop after the last
-			int n = _next_index();
-			if (n < track_count)
-				cur = n;
-			else
+			/* the song ended (or couldn't be opened): go on, but give up
+			 * after every song in the list failed once in a row */
+			fails = (r < 0) ? fails + 1 : 0;
+			if (fails >= track_count || (r < 0 && repeat_mode == NV_REPEAT_ONE))
+			{
 				cur = -1;
+				fails = 0;
+			}
+			else
+				cur = _auto_next(idx);
 		}
 		pthread_mutex_unlock(&lock);
 	}
@@ -305,26 +371,38 @@ static void _open_port(void)
 			GRAIN, RATE, ORBIS_AUDIO_OUT_PARAM_FORMAT_S16_STEREO);
 		LOG("Music audio port: %d", audio_port);
 	}
+	_apply_volume(nv_cfg.music_volume);
+	repeat_mode = nv_cfg.music_repeat;
 }
 
-static void _start(int start)
+static void _ensure_thread(void)
 {
-	list_dirty = 1;
-	paused = 0;
-	stop_req = 0;
-	skip_to = track_count ? start : -1;
-	pthread_mutex_unlock(&lock);
-
 	if (!thread_up && track_count)
 	{
 		quit = 0;
-		thread_up = (pthread_create(&thread, NULL, &_thread, NULL) == 0);
-		if (thread_up)
+		thread_up = 1;
+		if (pthread_create(&thread, NULL, &_thread, NULL) == 0)
 			pthread_detach(thread);
+		else
+			thread_up = 0;
 	}
 }
 
-static void _clear(void)
+/* starts playing track 'start' of the list just built; called with the lock held, releases it */
+static void _start_locked(int start)
+{
+	bgm_list_dirty = 1;
+	paused = 0;
+	stop_req = 0;
+	skip_to = track_count ? start : -1;
+	if (!track_count)
+		cur = -1;
+	pthread_mutex_unlock(&lock);
+
+	_ensure_thread();
+}
+
+static void _clear_locked(void)
 {
 	for (int i = 0; i < track_count; i++)
 		free(tracks[i]);
@@ -336,13 +414,14 @@ int nv_music_play(const char* folder, const char* file)
 	struct dirent* d;
 	DIR* dir;
 	char base[512], full[1024];
+	size_t fl = strlen(folder);
 
 	_open_port();
-	snprintf(base, sizeof(base), "%s%s", folder, folder[strlen(folder) - 1] == '/' ? "" : "/");
+	snprintf(base, sizeof(base), "%s%s", folder, (fl && folder[fl - 1] == '/') ? "" : "/");
 
 	pthread_mutex_lock(&lock);
-	_clear();
-	snprintf(dir_path, sizeof(dir_path), "%s", base);
+	_clear_locked();
+	snprintf(queue_title, sizeof(queue_title), "%s", base);
 
 	if ((dir = opendir(base)) != NULL)
 	{
@@ -350,7 +429,8 @@ int nv_music_play(const char* folder, const char* file)
 			if (d->d_name[0] != '.' && nv_is_audio_file(d->d_name))
 			{
 				snprintf(full, sizeof(full), "%s%s", base, d->d_name);
-				tracks[track_count++] = strdup(full);
+				char* s = strdup(full);
+				if (s) tracks[track_count++] = s;
 			}
 		closedir(dir);
 	}
@@ -361,7 +441,7 @@ int nv_music_play(const char* folder, const char* file)
 		if (file && strcmp(_base(tracks[i]), file) == 0)
 			start = i;
 
-	_start(start);
+	_start_locked(start);
 	return track_count;
 }
 
@@ -370,22 +450,212 @@ int nv_music_play_list(const char* title, char* const* paths, int count, int sta
 	_open_port();
 
 	pthread_mutex_lock(&lock);
-	_clear();
-	snprintf(dir_path, sizeof(dir_path), "%s", title);
+	_clear_locked();
+	snprintf(queue_title, sizeof(queue_title), "%s", title ? title : "");
 	for (int i = 0; i < count && track_count < MAX_TRACKS; i++)
 		if (paths[i] && nv_is_audio_file(paths[i]))
-			tracks[track_count++] = strdup(paths[i]);
+		{
+			char* s = strdup(paths[i]);
+			if (s) tracks[track_count++] = s;
+		}
 
-	if (start >= track_count) start = 0;
-	_start(start);
+	if (start < 0 || start >= track_count) start = 0;
+	_start_locked(start);
 	return track_count;
 }
+
+/* ---------------------------------------------------------------- */
+/*  Queue / playlist editing                                        */
+/* ---------------------------------------------------------------- */
+
+int nv_music_enqueue(const char* path, int play_next)
+{
+	if (!path || !nv_is_audio_file(path))
+		return 0;
+
+	_open_port();
+	pthread_mutex_lock(&lock);
+
+	if (track_count >= MAX_TRACKS)
+	{
+		pthread_mutex_unlock(&lock);
+		return 0;
+	}
+
+	if (cur < 0 && skip_to < 0)
+	{
+		/* nothing playing: the song joins the end of the (stopped) queue and starts */
+		char* s = strdup(path);
+		if (!s) { pthread_mutex_unlock(&lock); return 0; }
+		if (!track_count)
+			snprintf(queue_title, sizeof(queue_title), "%s", _("Queue"));
+		tracks[track_count++] = s;
+		_start_locked(track_count - 1);
+		return 2;
+	}
+
+	if (track_count >= MAX_TRACKS)
+	{
+		pthread_mutex_unlock(&lock);
+		return 0;
+	}
+
+	char* s = strdup(path);
+	if (!s)
+	{
+		pthread_mutex_unlock(&lock);
+		return 0;
+	}
+
+	int base = skip_to >= 0 ? skip_to : cur;
+	int at = play_next ? base + 1 : track_count;
+	if (at < 0) at = 0;
+	if (at > track_count) at = track_count;
+
+	memmove(&tracks[at + 1], &tracks[at], sizeof(char*) * (track_count - at));
+	tracks[at] = s;
+	track_count++;
+	if (cur >= at) cur++;
+	if (skip_to >= at) skip_to++;
+	snprintf(queue_title, sizeof(queue_title), "%s", _("Queue"));
+	bgm_list_dirty = 1;
+	pthread_mutex_unlock(&lock);
+	return 1;
+}
+
+int nv_music_remove(int i)
+{
+	pthread_mutex_lock(&lock);
+	if (i < 0 || i >= track_count)
+	{
+		pthread_mutex_unlock(&lock);
+		return 0;
+	}
+
+	free(tracks[i]);
+	memmove(&tracks[i], &tracks[i + 1], sizeof(char*) * (track_count - i - 1));
+	track_count--;
+
+	if (skip_to > i) skip_to--;
+	else if (skip_to == i) skip_to = (i < track_count) ? i : -1;
+
+	if (cur > i)
+		cur--;
+	else if (cur == i)
+	{
+		/* the song that plays was removed: go on with the one now in its place */
+		if (i < track_count)
+			skip_to = i;
+		else
+		{
+			stop_req = 1;
+			skip_to = -1;
+		}
+	}
+
+	if (!track_count)
+	{
+		skip_to = -1;
+		if (cur >= 0) stop_req = 1;
+	}
+	bgm_list_dirty = 1;
+	pthread_mutex_unlock(&lock);
+	return 1;
+}
+
+int nv_music_move(int i, int dir)
+{
+	int j = i + dir;
+
+	pthread_mutex_lock(&lock);
+	if (i < 0 || i >= track_count || j < 0 || j >= track_count || dir == 0)
+	{
+		pthread_mutex_unlock(&lock);
+		return i;
+	}
+
+	char* t = tracks[i];
+	tracks[i] = tracks[j];
+	tracks[j] = t;
+	if (cur == i) cur = j;
+	else if (cur == j) cur = i;
+	if (skip_to == i) skip_to = j;
+	else if (skip_to == j) skip_to = i;
+	bgm_list_dirty = 1;
+	pthread_mutex_unlock(&lock);
+	return j;
+}
+
+void nv_music_clear(void)
+{
+	pthread_mutex_lock(&lock);
+	if (cur >= 0)
+		stop_req = 1;
+	skip_to = -1;
+	paused = 0;
+	_clear_locked();
+	cur = -1;
+	queue_title[0] = 0;
+	bgm_list_dirty = 1;
+	pthread_mutex_unlock(&lock);
+}
+
+int nv_music_save_queue(const char* name)
+{
+	char* copy[MAX_TRACKS];
+	int n = 0;
+
+	int idx = nv_lib_create(LIB_MUSIC, name);
+	if (idx < 0)
+		return -1;
+
+	pthread_mutex_lock(&lock);
+	for (int i = 0; i < track_count; i++)
+		if ((copy[n] = strdup(tracks[i])) != NULL)
+			n++;
+	pthread_mutex_unlock(&lock);
+
+	int added = nv_lib_add_many(LIB_MUSIC, idx, copy, n);
+	for (int i = 0; i < n; i++)
+		free(copy[i]);
+	return added;
+}
+
+/* ---------------------------------------------------------------- */
+/*  Transport                                                       */
+/* ---------------------------------------------------------------- */
 
 void nv_music_set_shuffle(int on) { shuffle = on; }
 int  nv_music_shuffle(void)       { return shuffle; }
 
+int nv_music_repeat(void) { return repeat_mode; }
+
+void nv_music_set_repeat(int mode)
+{
+	if (mode < NV_REPEAT_OFF || mode > NV_REPEAT_ONE)
+		mode = NV_REPEAT_OFF;
+	repeat_mode = mode;
+	nv_cfg.music_repeat = mode;
+	cfg_dirty = 1;
+	cfg_changed = SDL_GetTicks();
+}
+
+int nv_music_volume(void) { return nv_cfg.music_volume; }
+
+void nv_music_set_volume(int v)
+{
+	if (v < 0) v = 0;
+	if (v > 100) v = 100;
+	nv_cfg.music_volume = v;
+	_apply_volume(v);
+	cfg_dirty = 1;
+	cfg_changed = SDL_GetTicks();
+}
+
 void nv_music_toggle(void)   { if (cur >= 0) paused = !paused; }
-void nv_music_pause(void)    { paused = 1; }
+
+/* pauses for something else (a video); playback resumes with nv_music_toggle */
+void nv_music_pause(void)    { if (cur >= 0) paused = 1; }
 
 void nv_music_stop(void)
 {
@@ -396,24 +666,33 @@ void nv_music_stop(void)
 		stop_req = 1;
 	pthread_mutex_unlock(&lock);
 }
-void nv_music_seek(double s) { seek_by += s; }
+
+void nv_music_seek(double s) { if (cur >= 0) seek_by += s; }
 
 void nv_music_next(void)
 {
 	pthread_mutex_lock(&lock);
 	if (track_count)
-		skip_to = shuffle ? _next_index() % track_count : (cur + 1) % track_count;
+		skip_to = _manual_next(skip_to >= 0 ? skip_to : cur);
 	paused = 0;
 	pthread_mutex_unlock(&lock);
+	_ensure_thread();
 }
 
 void nv_music_prev(void)
 {
 	pthread_mutex_lock(&lock);
 	if (track_count)
-		skip_to = (pos_s > 3 || cur <= 0) ? (cur < 0 ? 0 : cur) : cur - 1;
+	{
+		int c = cur;
+		if (c < 0) skip_to = 0;
+		else if (pos_s > 3) skip_to = c;                       /* restart the song */
+		else if (c > 0) skip_to = c - 1;
+		else skip_to = repeat_mode == NV_REPEAT_ALL ? track_count - 1 : 0;
+	}
 	paused = 0;
 	pthread_mutex_unlock(&lock);
+	_ensure_thread();
 }
 
 void nv_music_select(int i)
@@ -423,15 +702,18 @@ void nv_music_select(int i)
 		skip_to = i;
 	paused = 0;
 	pthread_mutex_unlock(&lock);
+	_ensure_thread();
 }
 
-int  nv_music_active(void)        { return cur >= 0; }
+/* "loaded" rather than "sound is coming out": true while paused too */
+int  nv_music_active(void)        { return cur >= 0 || skip_to >= 0; }
 int  nv_music_paused(void)        { return paused; }
 int  nv_music_current(void)       { return cur; }
 int  nv_music_count(void)         { return track_count; }
+/* the strings below belong to the queue: use them right away, on the UI thread */
 const char* nv_music_track(int i) { return (i >= 0 && i < track_count) ? _base(tracks[i]) : ""; }
 const char* nv_music_path(int i)  { return (i >= 0 && i < track_count) ? tracks[i] : ""; }
-const char* nv_music_folder(void) { return dir_path; }
+const char* nv_music_folder(void) { return queue_title; }
 const char* nv_music_error(void)  { return err_text; }
 double nv_music_pos(void)         { return pos_s < 0 ? 0 : pos_s; }
 double nv_music_len(void)         { return dur_s; }
@@ -454,9 +736,11 @@ static void _bgm_write_list(void)
 {
 	FILE* f = fopen(BGM_LIST ".tmp", "w");
 	if (!f) return;
-	fprintf(f, "#%s\n", dir_path);
+	pthread_mutex_lock(&lock);
+	fprintf(f, "#%s\n", queue_title);
 	for (int i = 0; i < track_count; i++)
 		fprintf(f, "%s\n", tracks[i]);
+	pthread_mutex_unlock(&lock);
 	fclose(f);
 	rename(BGM_LIST ".tmp", BGM_LIST);
 }
@@ -466,8 +750,8 @@ static void _bgm_write_state(void)
 	FILE* f = fopen(BGM_STATE ".tmp", "w");
 	if (!f) return;
 	bgm_serial++;
-	fprintf(f, "serial=%u\nowner=nova\nplaying=%d\nindex=%d\nshuffle=%d\nvolume=%d\npos=%.2f\n",
-		bgm_serial, (cur >= 0 && !paused) ? 1 : 0, cur < 0 ? 0 : cur, shuffle, nv_cfg.game_volume, pos_s < 0 ? 0 : pos_s);
+	fprintf(f, "serial=%u\nowner=nova\nplaying=%d\nindex=%d\nshuffle=%d\nrepeat=%d\nvolume=%d\npos=%.2f\n",
+		bgm_serial, (cur >= 0 && !paused) ? 1 : 0, cur < 0 ? 0 : cur, shuffle, repeat_mode, nv_cfg.game_volume, pos_s < 0 ? 0 : pos_s);
 	fclose(f);
 	rename(BGM_STATE ".tmp", BGM_STATE);
 }
@@ -507,21 +791,29 @@ static void _bgm_follow(void)
 	}
 
 	/* same playlist (Nova wrote it): jump to the game's song and spot */
-	if (track_count && index < track_count)
+	pthread_mutex_lock(&lock);
+	if (track_count && index >= 0 && index < track_count)
 	{
-		pthread_mutex_lock(&lock);
 		seek_open = pos;
 		skip_to = index;
 		paused = 0;
-		pthread_mutex_unlock(&lock);
 	}
+	pthread_mutex_unlock(&lock);
+	_ensure_thread();
 }
 
 void nv_music_tick(void)
 {
 	static uint32_t last_frame = 0, last_write = 0;
-	static int last_cur = -2, last_paused = -1, last_shuffle = -1;
+	static int last_cur = -2, last_paused = -1, last_shuffle = -1, last_repeat = -1;
 	uint32_t now = SDL_GetTicks();
+
+	/* volume / repeat are saved a moment after the last change, not on every press */
+	if (cfg_dirty && now - cfg_changed > 1000)
+	{
+		cfg_dirty = 0;
+		nv_config_save();
+	}
 
 	/* a big gap between frames: the app was in the background */
 	if (last_frame && now - last_frame > 1500 && nv_cfg.game_music)
@@ -531,20 +823,21 @@ void nv_music_tick(void)
 	if (!nv_cfg.game_music)
 		return;
 
-	if (list_dirty)
+	if (bgm_list_dirty)
 	{
-		list_dirty = 0;
+		bgm_list_dirty = 0;
 		_bgm_write_list();
 		_bgm_write_state();
 		last_write = now;
 	}
 
-	if (cur != last_cur || paused != last_paused || shuffle != last_shuffle ||
+	if (cur != last_cur || paused != last_paused || shuffle != last_shuffle || repeat_mode != last_repeat ||
 		(cur >= 0 && !paused && now - last_write > 1000))
 	{
 		last_cur = cur;
 		last_paused = paused;
 		last_shuffle = shuffle;
+		last_repeat = repeat_mode;
 		_bgm_write_state();
 		last_write = now;
 	}

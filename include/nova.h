@@ -151,17 +151,20 @@ void nv_shell(int active);                     /* wallpaper + menu bar + rail */
 int  nv_section_for_menu(int menu_id);
 
 /* context menu (macOS style) */
+#define NV_MENU_MAX      128
+#define NV_MENU_VISIBLE  11
 typedef struct
 {
 	int open;
 	int sel;
 	int count;
 	char title[128];
-	int ids[24];
-	int icons[24];
-	int danger[24];
-	char labels[24][64];
+	int ids[NV_MENU_MAX];
+	int icons[NV_MENU_MAX];
+	int danger[NV_MENU_MAX];
+	char labels[NV_MENU_MAX][64];
 	float t;
+	float scroll;                                /* first visible row (long lists scroll) */
 } nv_menu_t;
 
 void nv_menu_open(nv_menu_t* m, const char* title);
@@ -260,7 +263,7 @@ typedef struct
 enum nv_file_action
 {
 	ACT_OPEN, ACT_PLAY, ACT_COPY, ACT_CUT, ACT_PASTE, ACT_RENAME, ACT_DELETE, ACT_NEWDIR,
-	ACT_ZIP, ACT_EXTRACT, ACT_DETAILS, ACT_PKG, ACT_LIBRARY, ACT_SHARE, ACT_COUNT
+	ACT_ZIP, ACT_EXTRACT, ACT_DETAILS, ACT_PKG, ACT_LIBRARY, ACT_SHARE, ACT_QUEUE, ACT_COUNT
 };
 
 void nv_files_open(const char* path);
@@ -288,6 +291,7 @@ int  nv_file_icon(const nv_file_t* f, uint32_t* c1, uint32_t* c2);
 void nv_human_size(uint64_t n, char* out, size_t size);
 int  nv_pkg_info(const char* path, char* title, char* title_id, char* content_id, char* version, char* category);
 int  nv_pkg_install(const char* path);
+int  nv_path_protected(const char* path);      /* system folders Nova never deletes, moves or renames */
 
 /* ===================================================================== */
 /*  Media                                                                 */
@@ -321,6 +325,23 @@ const char* nv_music_error(void);
 double nv_music_pos(void);
 double nv_music_len(void);
 void nv_music_tick(void);                      /* hand-over with the in-game plugin */
+
+/* queue / playlist */
+enum { NV_REPEAT_OFF, NV_REPEAT_ALL, NV_REPEAT_ONE };
+int  nv_music_enqueue(const char* path, int play_next);   /* 1 added, 2 started playing, 0 failed */
+int  nv_music_remove(int i);
+int  nv_music_move(int i, int dir);            /* dir -1 up, +1 down; returns the new index */
+void nv_music_clear(void);
+int  nv_music_repeat(void);
+void nv_music_set_repeat(int mode);
+int  nv_music_volume(void);                    /* 0..100 */
+void nv_music_set_volume(int v);
+int  nv_music_save_queue(const char* name);    /* as a Library music folder; returns songs saved */
+
+/* global music keys (main loop) and the small volume / track HUD */
+void nv_music_keys(void);
+void nv_music_hud(const char* text, int show_volume);
+void nv_music_hud_draw(void);
 int  nv_game_music_enable(int on);             /* installs / removes the GoldHEN plugin */
 int  nv_game_music_installed(void);
 
@@ -332,12 +353,13 @@ enum { LIB_MUSIC, LIB_VIDEOS, LIB_KINDS };
 
 int  nv_lib_count(int kind);
 const char* nv_lib_name(int kind, int i);
-int  nv_lib_items(int kind, int i);
+int  nv_lib_item_count(int kind, int i);
 int  nv_lib_reload(int kind);
 int  nv_lib_create(int kind, const char* name);
 int  nv_lib_rename(int kind, int i, const char* name);
 int  nv_lib_delete(int kind, int i);
 int  nv_lib_add(int kind, int i, const char* path);
+int  nv_lib_add_many(int kind, int i, char* const* paths, int n);   /* returns how many were new */
 int  nv_lib_remove(int kind, int i, int item);
 int  nv_lib_load(int kind, int i, char*** paths);   /* returns count, free with nv_lib_free */
 void nv_lib_free(char** paths, int count);
@@ -364,7 +386,9 @@ int  nv_ftp_clients(void);
 const char* nv_ftp_last_event(void);
 void nv_ftp_tick(void);
 int  nv_ftp_minutes_left(void);
-const char* nv_local_ip(void);
+const char* nv_local_ip(void);                 /* UI thread */
+void nv_local_ip_r(char* out, size_t size);    /* any thread */
+void nv_socket_safe(int fd);                   /* no SIGPIPE, send/recv time-outs */
 
 /* phone & PC browser sharing (nova_web.c) */
 int  nv_web_start(int port);
@@ -386,6 +410,8 @@ typedef struct
 	int live_bg;           /* moving background */
 	int game_music;        /* "Music in games" GoldHEN plugin */
 	int game_volume;       /* music volume inside games, % */
+	int music_volume;      /* music volume in Nova Vault, % */
+	int music_repeat;      /* NV_REPEAT_* */
 	char last_game[16];
 } nv_config_t;
 
@@ -434,6 +460,7 @@ typedef struct
 	int kind;
 	int install;                    /* install / unpack when finished */
 	char err[128];
+	int seen_state;                 /* state the main thread last reacted to (nv_dl_tick) */
 } nv_dl_t;
 
 void nv_dl_init(void);

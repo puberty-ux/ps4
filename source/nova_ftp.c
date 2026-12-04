@@ -20,6 +20,7 @@
 #include <sys/types.h>
 #include <sys/stat.h>
 #include <sys/socket.h>
+#include <sys/time.h>
 #include <netinet/in.h>
 #include <arpa/inet.h>
 #include <SDL2/SDL.h>
@@ -38,7 +39,11 @@ static int ftp_listen_fd = -1;
 static int ftp_port_num = 2122;
 static volatile uint32_t ftp_activity = 0;
 static char ftp_event[128] = "";
+static char ftp_event_copy[128] = "";     /* what the UI reads (main thread only) */
+static SDL_mutex* ftp_event_lock = NULL;
 static SDL_Thread* ftp_thread = NULL;
+
+#define FTP_THREAD_STACK (256 * 1024)
 
 typedef struct
 {
@@ -50,9 +55,12 @@ typedef struct
 	struct sockaddr_in addr;
 } ftp_client_t;
 
+/* the status line is written by client threads and read by the UI: keep it under a lock */
 static void _event(const char* fmt, const char* arg)
 {
+	if (ftp_event_lock) SDL_LockMutex(ftp_event_lock);
 	snprintf(ftp_event, sizeof(ftp_event), fmt, arg ? arg : "");
+	if (ftp_event_lock) SDL_UnlockMutex(ftp_event_lock);
 	ftp_activity = SDL_GetTicks();
 }
 
@@ -62,10 +70,13 @@ static void _send(ftp_client_t* c, const char* fmt, ...)
 	va_list ap;
 
 	va_start(ap, fmt);
-	vsnprintf(buf, sizeof(buf) - 3, fmt, ap);
+	int n = vsnprintf(buf, sizeof(buf) - 2, fmt, ap);
 	va_end(ap);
-	strcat(buf, "\r\n");
-	send(c->ctrl, buf, strlen(buf), 0);
+	if (n < 0) n = 0;
+	if (n > (int) sizeof(buf) - 3) n = sizeof(buf) - 3;
+	buf[n++] = '\r';
+	buf[n++] = '\n';
+	send(c->ctrl, buf, n, 0);     /* SIGPIPE is ignored: a gone client just fails here */
 }
 
 /* turn a client path (absolute or relative) into a clean absolute path */
@@ -82,7 +93,9 @@ static void _resolve(const ftp_client_t* c, const char* arg, char* out, size_t s
 	else
 		snprintf(tmp, sizeof(tmp), "%s/%s", c->cwd, arg);
 
-	for (char* tok = strtok(tmp, "/"); tok && n < 128; tok = strtok(NULL, "/"))
+	/* strtok_r: several client threads and the UI split paths at the same time */
+	char* save = NULL;
+	for (char* tok = strtok_r(tmp, "/", &save); tok && n < 128; tok = strtok_r(NULL, "/", &save))
 	{
 		if (strcmp(tok, ".") == 0 || !*tok)
 			continue;
@@ -154,6 +167,14 @@ static int _accept_data(ftp_client_t* c)
 
 	if (fd < 0)
 		_send(c, "425 Can't open data connection.");
+	else
+	{
+		/* a stalled data connection must not hold the client thread forever */
+		struct timeval tv = { 60, 0 };
+		nv_socket_safe(fd);
+		setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+		setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+	}
 
 	return fd;
 }
@@ -199,7 +220,11 @@ static void _list(ftp_client_t* c, const char* arg, int names_only)
 			snprintf(line, sizeof(line), "%s\r\n", d->d_name);
 		else
 		{
-			strftime(date, sizeof(date), "%b %d %H:%M", localtime(&st.st_mtime));
+			struct tm tmv;
+			if (localtime_r(&st.st_mtime, &tmv))
+				strftime(date, sizeof(date), "%b %d %H:%M", &tmv);
+			else
+				snprintf(date, sizeof(date), "Jan 01 00:00");
 			snprintf(line, sizeof(line), "%crwxrwxrwx 1 ps4 ps4 %llu %s %s\r\n",
 				(S_ISDIR(st.st_mode) || d->d_type == DT_DIR) ? 'd' : '-',
 				(unsigned long long) st.st_size, date, d->d_name);
@@ -251,6 +276,15 @@ static void _retr(ftp_client_t* c, const char* arg)
 	_send(c, "226 Transfer complete.");
 }
 
+/* system folders are never changed over FTP either */
+static int _guard(ftp_client_t* c, const char* path)
+{
+	if (!nv_path_protected(path))
+		return 1;
+	_send(c, "550 Protected system folder.");
+	return 0;
+}
+
 static void _stor(ftp_client_t* c, const char* arg, int append)
 {
 	char path[1024];
@@ -259,6 +293,8 @@ static void _stor(ftp_client_t* c, const char* arg, int append)
 	ssize_t n;
 
 	_resolve(c, arg, path, sizeof(path));
+	if (!_guard(c, path))
+		return;
 	flags |= append ? O_APPEND : (c->rest ? 0 : O_TRUNC);
 
 	if ((file = open(path, flags, 0777)) < 0)
@@ -299,8 +335,10 @@ static int _client_thread(void* data)
 	char path[1024];
 	int len = 0;
 
-	ftp_clients++;
-	_event("Client connected: %s", inet_ntoa(c->addr.sin_addr));
+	char ip[INET_ADDRSTRLEN] = "?";
+	__sync_fetch_and_add(&ftp_clients, 1);
+	inet_ntop(AF_INET, &c->addr.sin_addr, ip, sizeof(ip));    /* inet_ntoa's buffer is shared by all threads */
+	_event("Client connected: %s", ip);
 	_send(c, "220 Nova Vault FTP ready.");
 
 	while (ftp_on)
@@ -354,7 +392,9 @@ static int _client_thread(void* data)
 			else if (!strcmp(line, "PASV"))
 			{
 				int port, a, b, cc, d;
-				if (_open_pasv(c, &port) && sscanf(nv_local_ip(), "%d.%d.%d.%d", &a, &b, &cc, &d) == 4)
+				char ipbuf[32];
+				nv_local_ip_r(ipbuf, sizeof(ipbuf));
+				if (_open_pasv(c, &port) && sscanf(ipbuf, "%d.%d.%d.%d", &a, &b, &cc, &d) == 4)
 					_send(c, "227 Entering Passive Mode (%d,%d,%d,%d,%d,%d).", a, b, cc, d, port >> 8, port & 0xFF);
 				else
 					_send(c, "425 Can't enter passive mode.");
@@ -394,7 +434,11 @@ static int _client_thread(void* data)
 				_resolve(c, arg, path, sizeof(path));
 				if (stat(path, &st) == 0)
 				{
-					strftime(date, sizeof(date), "%Y%m%d%H%M%S", gmtime(&st.st_mtime));
+					struct tm tmv;
+					if (gmtime_r(&st.st_mtime, &tmv))
+						strftime(date, sizeof(date), "%Y%m%d%H%M%S", &tmv);
+					else
+						snprintf(date, sizeof(date), "19700101000000");
 					_send(c, "213 %s", date);
 				}
 				else
@@ -403,8 +447,11 @@ static int _client_thread(void* data)
 			else if (!strcmp(line, "DELE"))
 			{
 				_resolve(c, arg, path, sizeof(path));
-				_send(c, unlink(path) == 0 ? "250 Deleted." : "550 Can't delete.");
-				_event("Deleted %s", path);
+				if (_guard(c, path))
+				{
+					_send(c, unlink(path) == 0 ? "250 Deleted." : "550 Can't delete.");
+					_event("Deleted %s", path);
+				}
 			}
 			else if (!strcmp(line, "MKD") || !strcmp(line, "XMKD"))
 			{
@@ -417,17 +464,22 @@ static int _client_thread(void* data)
 			else if (!strcmp(line, "RMD") || !strcmp(line, "XRMD"))
 			{
 				_resolve(c, arg, path, sizeof(path));
-				_send(c, rmdir(path) == 0 ? "250 Removed." : "550 Can't remove directory.");
+				if (_guard(c, path))
+					_send(c, rmdir(path) == 0 ? "250 Removed." : "550 Can't remove directory.");
 			}
 			else if (!strcmp(line, "RNFR"))
 			{
 				_resolve(c, arg, c->rnfr, sizeof(c->rnfr));
-				_send(c, "350 Ready for RNTO.");
+				if (_guard(c, c->rnfr))
+					_send(c, "350 Ready for RNTO.");
+				else
+					c->rnfr[0] = 0;
 			}
 			else if (!strcmp(line, "RNTO"))
 			{
 				_resolve(c, arg, path, sizeof(path));
-				_send(c, (c->rnfr[0] && rename(c->rnfr, path) == 0) ? "250 Renamed." : "550 Can't rename.");
+				if (_guard(c, path))
+					_send(c, (c->rnfr[0] && rename(c->rnfr, path) == 0) ? "250 Renamed." : "550 Can't rename.");
 				c->rnfr[0] = 0;
 			}
 			else if (!strcmp(line, "QUIT"))
@@ -447,7 +499,7 @@ static int _client_thread(void* data)
 	close(c->ctrl);
 	_event("Client disconnected%s", "");
 	free(c);
-	ftp_clients--;
+	__sync_fetch_and_sub(&ftp_clients, 1);
 	return 0;
 }
 
@@ -482,12 +534,13 @@ static int _server_thread(void* data)
 			close(fd);
 			continue;
 		}
+		nv_socket_safe(fd);
 		c->ctrl = fd;
 		c->pasv_fd = -1;
 		c->addr = addr;
 		snprintf(c->cwd, sizeof(c->cwd), "/");
 
-		SDL_Thread* t = SDL_CreateThread(&_client_thread, "nv_ftp_client", c);
+		SDL_Thread* t = SDL_CreateThreadWithStackSize(&_client_thread, "nv_ftp_client", FTP_THREAD_STACK, c);
 		if (t)
 			SDL_DetachThread(t);
 		else
@@ -507,6 +560,8 @@ int nv_ftp_start(int port)
 
 	if (ftp_on)
 		return 1;
+	if (!ftp_event_lock)
+		ftp_event_lock = SDL_CreateMutex();
 
 	ftp_listen_fd = socket(AF_INET, SOCK_STREAM, 0);
 	if (ftp_listen_fd < 0)
@@ -529,10 +584,13 @@ int nv_ftp_start(int port)
 	ftp_port_num = port;
 	ftp_on = 1;
 	ftp_activity = SDL_GetTicks();
-	_event("Listening on port %s", "");
-	snprintf(ftp_event, sizeof(ftp_event), "Listening on port %d", port);
+	{
+		char msg[16];
+		snprintf(msg, sizeof(msg), "%d", port);
+		_event("Listening on port %s", msg);
+	}
 
-	ftp_thread = SDL_CreateThread(&_server_thread, "nv_ftp", NULL);
+	ftp_thread = SDL_CreateThreadWithStackSize(&_server_thread, "nv_ftp", FTP_THREAD_STACK, NULL);
 	if (!ftp_thread)
 	{
 		nv_ftp_stop();
@@ -551,7 +609,7 @@ void nv_ftp_stop(void)
 	shutdown(ftp_listen_fd, SHUT_RDWR);
 	close(ftp_listen_fd);
 	ftp_listen_fd = -1;
-	snprintf(ftp_event, sizeof(ftp_event), "Server stopped");
+	_event("Server stopped%s", "");
 }
 
 int nv_ftp_running(void)
@@ -571,7 +629,10 @@ int nv_ftp_clients(void)
 
 const char* nv_ftp_last_event(void)
 {
-	return ftp_event;
+	if (ftp_event_lock) SDL_LockMutex(ftp_event_lock);
+	snprintf(ftp_event_copy, sizeof(ftp_event_copy), "%s", ftp_event);
+	if (ftp_event_lock) SDL_UnlockMutex(ftp_event_lock);
+	return ftp_event_copy;
 }
 
 int nv_ftp_minutes_left(void)

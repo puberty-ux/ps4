@@ -61,6 +61,62 @@ const char* nv_files_root_name(int i)  { return (i >= 0 && i < ROOT_COUNT) ? roo
 const char* nv_files_root_path(int i)  { return (i >= 0 && i < ROOT_COUNT) ? roots[i].path : "/"; }
 int nv_files_root_icon(int i)          { return (i >= 0 && i < ROOT_COUNT) ? roots[i].icon : NVI_DRIVE; }
 
+/*
+ * Folders Nova never deletes, moves, renames or writes into (from Files, the
+ * FTP server or the phone/PC page). Losing them can stop the PS4 or every
+ * game from starting, which only a system reinstall fixes.
+ *  - "tree": the folder and everything inside it
+ *  - "self": only the folder itself (what's inside may be managed)
+ */
+int nv_path_protected(const char* path)
+{
+	static const char* tree[] = {
+		"/system", "/system_ex", "/system_data", "/system_tmp", "/preinst", "/preinst2", "/update",
+		"/dev", "/host", "/hostapp", "/eap_vsh", "/eap_user", "/mnt/sandbox", "/mnt/disc",
+		"/user/system", "/user/license", "/user/settings", "/user/appmeta", "/user/addcont",
+		NULL };
+	static const char* self[] = {
+		"/", "/data", "/user", "/user/app", "/user/patch", "/user/home", "/mnt", "/mnt/usb0", "/mnt/usb1",
+		"/data/GoldHEN", "/data/novavault", NULL };
+	char p[1024];
+	size_t n;
+
+	if (!path || path[0] != '/')
+		return 1;
+	snprintf(p, sizeof(p), "%s", path);
+	n = strlen(p);
+	while (n > 1 && p[n - 1] == '/')
+		p[--n] = 0;
+	if (strstr(p, "/../") || (n >= 3 && !strcmp(p + n - 3, "/..")))
+		return 1;
+
+	for (int i = 0; self[i]; i++)
+		if (!strcmp(p, self[i]))
+			return 1;
+
+	for (int i = 0; tree[i]; i++)
+	{
+		size_t l = strlen(tree[i]);
+		if (!strncmp(p, tree[i], l) && (p[l] == 0 || p[l] == '/'))
+			return 1;
+	}
+
+	/* a user's whole home folder (all their saves) */
+	if (!strncmp(p, "/user/home/", 11) && !strchr(p + 11, '/'))
+		return 1;
+	/* a whole installed game */
+	if (!strncmp(p, "/user/app/", 10) && !strchr(p + 10, '/'))
+		return 1;
+
+	return 0;
+}
+
+static void _protected_msg(const char* path)
+{
+	show_message("%s\n%s\n\n%s", _("This is a system folder:"), path,
+		_("Nova Vault doesn't change it, because the PS4 or your games may stop working without it."));
+}
+
 int nv_files_marked_count(void)
 {
 	int n = 0;
@@ -389,10 +445,17 @@ void nv_files_paste(void)
 	init_progress_bar(clip_cut ? _("Moving...") : _("Copying..."));
 	for (int i = 0; i < clip_count; i++)
 	{
+		size_t cl = strlen(clip[i]);
 		_join(dst, sizeof(dst), cwd, _basename(clip[i]));
-		if (strcmp(dst, clip[i]) == 0 || strncmp(dst, clip[i], strlen(clip[i])) == 0)
+		/* same place, or a folder into itself ("/a" into "/a/b", but not "/ab") */
+		if (strcmp(dst, clip[i]) == 0 || (strncmp(dst, clip[i], cl) == 0 && dst[cl] == '/'))
 		{
-			fail++;   // same place, or a folder into itself
+			fail++;
+			continue;
+		}
+		if (nv_path_protected(dst) || (clip_cut && nv_path_protected(clip[i])))
+		{
+			fail++;
 			continue;
 		}
 
@@ -543,7 +606,11 @@ static void _details(const char* path, const nv_file_t* f)
 	uint64_t size = f->is_dir ? _tree_size(path, &count) : f->size;
 
 	nv_human_size(size, sz, sizeof(sz));
-	strftime(when, sizeof(when), "%Y-%m-%d %H:%M", localtime(&f->mtime));
+	struct tm tmv;
+	if (localtime_r(&f->mtime, &tmv))
+		strftime(when, sizeof(when), "%Y-%m-%d %H:%M", &tmv);
+	else
+		snprintf(when, sizeof(when), "-");
 
 	if (f->is_dir)
 		show_message("%s\n\n%s: %s\n%s: %s (%d %s)\n%s: %s\n%s: %o",
@@ -578,12 +645,12 @@ static void _pkg_details(const char* path)
 
 static const char* act_names[ACT_COUNT] = {
 	"Open", "Play", "Copy", "Cut", "Paste here", "Rename", "Delete", "New folder",
-	"Compress to .zip", "Extract here", "Info", "Install PKG", "Add to Library folder", "Share link",
+	"Compress to .zip", "Extract here", "Info", "Install PKG", "Add to Library folder", "Share link", "Add to queue",
 };
 
 static const int act_icons[ACT_COUNT] = {
 	NVI_FILES, NVI_PLAY, NVI_COPY, NVI_CUT, NVI_PASTE, NVI_RENAME, NVI_TRASH, NVI_FOLDER_PLUS,
-	NVI_ZIP, NVI_ZIP, NVI_INFO, NVI_PKG, NVI_LIBRARY, NVI_LINK,
+	NVI_ZIP, NVI_ZIP, NVI_INFO, NVI_PKG, NVI_LIBRARY, NVI_LINK, NVI_LIST,
 };
 
 int nv_files_action_icon(int act)
@@ -646,6 +713,7 @@ int nv_files_actions(int focus, int* out)
 	if (f && (_ends_with(f->name, ".zip") || _ends_with(f->name, ".7z") || _ends_with(f->name, ".rar")))
 		out[n++] = ACT_EXTRACT;
 	if (f && _ends_with(f->name, ".pkg")) out[n++] = ACT_PKG;
+	if (f && !f->is_dir && nv_is_audio_file(f->name)) out[n++] = ACT_QUEUE;
 	if (f && !f->is_dir && nv_lib_kind_for(f->name) >= 0) out[n++] = ACT_LIBRARY;
 	if (f && !f->is_dir) out[n++] = ACT_SHARE;
 	if (f) out[n++] = ACT_DETAILS;
@@ -680,8 +748,35 @@ void nv_files_run(int act, int focus)
 
 	case ACT_COPY:
 	case ACT_CUT:
+		if (act == ACT_CUT && f && nv_path_protected(path)) { _protected_msg(path); break; }
 		_clip_set(focus, act == ACT_CUT);
 		break;
+
+	case ACT_QUEUE:
+	{
+		/* every marked song, or the focused one */
+		int added = 0, started = 0;
+		for (int i = 0; i < files_count; i++)
+			if (files[i].marked && !files[i].is_dir && nv_is_audio_file(files[i].name))
+			{
+				_join(dst, sizeof(dst), cwd, files[i].name);
+				int r = nv_music_enqueue(dst, 0);
+				added += r > 0;
+				started |= r == 2;
+				files[i].marked = 0;
+			}
+		if (!added && f && !f->is_dir)
+		{
+			int r = nv_music_enqueue(path, 0);
+			added += r > 0;
+			started |= r == 2;
+		}
+		if (added)
+			nv_music_hud(started ? _("Playing") : _("Added to the queue"), 0);
+		else
+			show_message(_("Could not add it to the queue."));
+		break;
+	}
 
 	case ACT_PASTE:
 		nv_files_paste();
@@ -689,6 +784,7 @@ void nv_files_run(int act, int focus)
 
 	case ACT_RENAME:
 		if (!f) break;
+		if (nv_path_protected(path)) { _protected_msg(path); break; }
 		snprintf(name, sizeof(name), "%s", f->name);
 		if (osk_dialog_get_text(_("New name"), name, sizeof(name)) && name[0] && !strchr(name, '/'))
 		{
@@ -712,6 +808,7 @@ void nv_files_run(int act, int focus)
 
 	case ACT_DELETE:
 		if (!f) break;
+		if (nv_path_protected(path)) { _protected_msg(path); break; }
 		if (show_dialog(DIALOG_TYPE_YESNO, "%s\n%s\n\n%s", _("Delete permanently?"), path, _("This can't be undone.")))
 		{
 			init_loading_screen(_("Deleting..."));
@@ -748,7 +845,10 @@ void nv_files_run(int act, int focus)
 	case ACT_EXTRACT:
 		if (!f) break;
 		snprintf(dst, sizeof(dst), "%s", path);
-		*strrchr(dst, '.') = 0;
+		{
+			char* dot = strrchr(dst, '.');
+			if (dot) *dot = 0;
+		}
 		strncat(dst, "/", sizeof(dst) - strlen(dst) - 1);
 		mkdirs(dst);
 		{

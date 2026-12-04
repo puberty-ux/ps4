@@ -3,6 +3,7 @@
 */
 
 #include <stdio.h>
+#include <signal.h>
 #include <malloc.h>
 #include <string.h>
 #include <unistd.h>
@@ -287,14 +288,17 @@ static int LoadTextures_Menu(void)
 	free_mem = (u32 *) AddFontFromBitmapArray((u8 *) data_font_Adonais, (u8 *) texture_mem, 0x20, 0x7e, 32, 31, 1, BIT7_FIRST_PIXEL);
 	free_mem = (u32 *) AddFontFromBitmapArray((u8 *) console_font_10x20, (u8 *) free_mem, 0, 0xFF, 10, 20, 1, BIT7_FIRST_PIXEL);
 
-	if (TTFLoadFont(0, "/preinst/common/font/DFHEI5-SONY.ttf", NULL, 0) != SUCCESS ||
-		TTFLoadFont(2, APOLLO_APP_PATH "fonts/NanumMyeongjoExtraBold.ttf", NULL, 0) != SUCCESS ||
-		TTFLoadFont(1, "/system_ex/app/NPXS20113/bdjstack/lib/fonts/SCE-PS3-RD-R-LATIN.TTF", NULL, 0) != SUCCESS)
+	/* Inter draws the UI; the system fonts only add Japanese, Chinese and Korean.
+	 * A font that's missing on this firmware is skipped: the app only gives up
+	 * when no font at all could be loaded. */
+	int fonts = 0;
+	fonts += TTFLoadFont(0, "/preinst/common/font/DFHEI5-SONY.ttf", NULL, 0) == SUCCESS;
+	fonts += TTFLoadFont(2, APOLLO_APP_PATH "fonts/NanumMyeongjoExtraBold.ttf", NULL, 0) == SUCCESS;
+	fonts += TTFLoadFont(1, "/system_ex/app/NPXS20113/bdjstack/lib/fonts/SCE-PS3-RD-R-LATIN.TTF", NULL, 0) == SUCCESS;
+	fonts += TTFLoadUIFont(0, APOLLO_APP_PATH "fonts/Inter-Medium.ttf") == SUCCESS;
+	fonts += TTFLoadUIFont(1, APOLLO_APP_PATH "fonts/Inter-SemiBold.ttf") == SUCCESS;
+	if (!fonts)
 		return 0;
-
-	if (TTFLoadUIFont(0, APOLLO_APP_PATH "fonts/Inter-Medium.ttf") != SUCCESS ||
-		TTFLoadUIFont(1, APOLLO_APP_PATH "fonts/Inter-SemiBold.ttf") != SUCCESS)
-		LOG("Inter font missing, using the system font");
 
 	free_mem = (u32*) init_ttf_table((u8*) free_mem);
 	set_ttf_window(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, WIN_SKIP_LF);
@@ -385,7 +389,8 @@ static int LoadTextures_Menu(void)
 	return 1;
 }
 
-static int LoadSounds(void* data)
+/* plays Apollo's menu music (haiku.s3m) while no Nova song or video is playing */
+static int menu_music_thread(void* data)
 {
 	s3m_t s3m;
 
@@ -606,6 +611,11 @@ s32 main(s32 argc, const char* argv[])
 	dbglogger_init();
 #endif
 
+	/* A phone or FTP client that hangs up while Nova is still sending would
+	 * raise SIGPIPE, and its default action ends the app (CE-34878-0).
+	 * Ignore it: send() then just returns an error that the servers handle. */
+	signal(SIGPIPE, SIG_IGN);
+
 	// Initialize SDL functions
 	LOG("Initializing SDL");
 	if (SDL_Init(SDL_INIT_VIDEO) != SUCCESS)
@@ -748,7 +758,7 @@ s32 main(s32 argc, const char* argv[])
 		nv_fan_set_mode(nv_fan_mode());
 
 	// Start BGM audio thread
-	SDL_CreateThread(&LoadSounds, "audio_thread", NULL);
+	SDL_CreateThread(&menu_music_thread, "menu_music", NULL);
 
 #ifndef APOLLO_ENABLE_LOGGING
 	Draw_MainMenu_Ani();
@@ -774,9 +784,13 @@ s32 main(s32 argc, const char* argv[])
 
 		orbisPadUpdate();
 
-		// R3 pauses / resumes the music from any screen
+		// L3: Now Playing / volume / previous-next; R3 pauses / resumes, from any screen
+		nv_music_keys();
 		if (nv_music_active() && orbisPadGetButtonPressed(ORBIS_PAD_BUTTON_R3))
+		{
 			nv_music_toggle();
+			nv_music_hud(nv_music_paused() ? _("Music paused") : _("Music playing"), 0);
+		}
 
 		drawScene();
 
@@ -785,6 +799,7 @@ s32 main(s32 argc, const char* argv[])
 			helpFooter();
 
 		nv_toast_draw();
+		nv_music_hud_draw();
 
 #ifdef APOLLO_ENABLE_LOGGING
 		// Calculate FPS and ms/frame
