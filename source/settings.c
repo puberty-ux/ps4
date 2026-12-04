@@ -33,7 +33,11 @@ static void server_callback(int sel);
 static void ftp_url_callback(int sel);
 
 static const char * skip_opt[] = {"5 s", "10 s", "15 s", "30 s", NULL};
-static uint8_t nv_bg_music = 1, nv_skip = 1, nv_live_bg = 1;
+static uint8_t nv_bg_music = 1, nv_skip = 1, nv_live_bg = 1, nv_game_music = 0, nv_game_vol = 3;
+static const char * game_vol_opt[] = {"40%", "50%", "60%", "70%", "80%", "100%", NULL};
+
+static void nv_game_music_callback(int sel);
+static void nv_game_vol_callback(int sel);
 
 static void nv_live_callback(int sel);
 
@@ -43,6 +47,33 @@ static void nv_live_callback(int sel)
 	nv_live_bg = !sel;
 	nv_live_wallpaper = nv_live_bg;
 	nv_cfg.live_bg = nv_live_bg;
+	nv_config_save();
+}
+
+static void nv_game_music_callback(int sel)
+{
+	int on = !sel;
+
+	if (on && !show_dialog(DIALOG_TYPE_YESNO, "%s\n\n%s\n\n%s",
+		_("Keep music playing in games?"),
+		_("Nova installs a small GoldHEN plugin that continues your music inside games: L3 + R3 pauses or plays, holding both for a second skips to the next song. MP3, FLAC, WAV and OGG work in games."),
+		_("Turn on plugins in GoldHEN's settings if they are off. It never runs online, but some games may not like extra plugins: turn this off if a game acts up.")))
+		return;
+
+	if (!nv_game_music_enable(on))
+	{
+		show_message(_("Could not change GoldHEN's plugins.ini. Is GoldHEN installed?"));
+		return;
+	}
+	nv_game_music = on;
+	if (on)
+		show_message("%s\n\n%s", _("Music in games is on."), _("Play music in Nova, then press the PS button and start a game. It continues from the same song."));
+}
+
+static void nv_game_vol_callback(int sel)
+{
+	static const int vols[] = { 40, 50, 60, 70, 80, 100 };
+	nv_cfg.game_volume = vols[sel % 6];
 	nv_config_save();
 }
 
@@ -76,6 +107,12 @@ menu_option_t menu_options[] = {
 	{ .name = _i18n("Keep music playing"), .type = APP_OPTION_BOOL, .spacer = 3,
 		.value = &nv_bg_music, .callback = nv_bg_callback,
 		.help = _i18n("Music goes on when you leave Now Playing. Mini player on Home") },
+	{ .name = _i18n("Music in games"), .type = APP_OPTION_BOOL,
+		.value = &nv_game_music, .callback = nv_game_music_callback,
+		.help = _i18n("Keeps your music playing when you start a game (GoldHEN plugin). L3+R3 pauses, hold for next song") },
+	{ .name = _i18n("Music volume in games"), .options = game_vol_opt, .type = APP_OPTION_LIST,
+		.value = &nv_game_vol, .callback = nv_game_vol_callback,
+		.help = _i18n("How loud your music is next to the game's own sound") },
 	{ .name = _i18n("Skip length"), .options = skip_opt, .type = APP_OPTION_LIST,
 		.value = &nv_skip, .callback = nv_skip_callback,
 		.help = _i18n("Left and right on the D-pad in Now Playing") },
@@ -168,6 +205,12 @@ void nv_settings_sync(void)
 {
 	nv_bg_music = nv_cfg.bg_music ? 1 : 0;
 	nv_live_bg = nv_cfg.live_bg ? 1 : 0;
+	nv_game_music = nv_cfg.game_music ? 1 : 0;
+	nv_game_vol = nv_cfg.game_volume <= 40 ? 0 : nv_cfg.game_volume <= 50 ? 1 : nv_cfg.game_volume <= 60 ? 2 :
+		nv_cfg.game_volume <= 70 ? 3 : nv_cfg.game_volume <= 80 ? 4 : 5;
+	/* keep the installed plugin in step with this version of Nova */
+	if (nv_cfg.game_music)
+		nv_game_music_enable(1);
 	nv_live_wallpaper = nv_live_bg;
 	nv_skip = nv_cfg.skip_seconds <= 5 ? 0 : nv_cfg.skip_seconds <= 10 ? 1 : nv_cfg.skip_seconds <= 15 ? 2 : 3;
 }

@@ -768,6 +768,7 @@ s32 main(s32 argc, const char* argv[])
 		nv_frame_begin();
 		nv_ftp_tick();
 		nv_web_tick();
+		nv_music_tick();
 		nv_dl_tick();
 		nv_fan_tick();
 

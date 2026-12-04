@@ -320,6 +320,9 @@ const char* nv_music_folder(void);             /* where it plays from */
 const char* nv_music_error(void);
 double nv_music_pos(void);
 double nv_music_len(void);
+void nv_music_tick(void);                      /* hand-over with the in-game plugin */
+int  nv_game_music_enable(int on);             /* installs / removes the GoldHEN plugin */
+int  nv_game_music_installed(void);
 
 /* Library: your own folders of songs and videos (nova_library.c) */
 #define NV_LIB_PATH      "/data/novavault/library/"
@@ -381,6 +384,8 @@ typedef struct
 	int bg_music;          /* keep music playing when leaving Now Playing */
 	int skip_seconds;
 	int live_bg;           /* moving background */
+	int game_music;        /* "Music in games" GoldHEN plugin */
+	int game_volume;       /* music volume inside games, % */
 	char last_game[16];
 } nv_config_t;
 

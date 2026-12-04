@@ -251,6 +251,19 @@ jobs:
         bash tools/build-ffmpeg.sh "${GITHUB_WORKSPACE}"
         bash tools/build-libsmb2.sh "${GITHUB_WORKSPACE}"
 
+    - name: Checkout GoldHEN Plugins SDK
+      uses: actions/checkout@v4
+      with:
+        repository: GoldHEN/GoldHEN_Plugins_SDK
+        path: GoldHEN_Plugins_SDK
+
+    - name: Build the "Music in games" GoldHEN plugin
+      run: |
+        make -C GoldHEN_Plugins_SDK
+        make -C plugin/nova_bgm GOLDHEN_SDK="${GITHUB_WORKSPACE}/GoldHEN_Plugins_SDK"
+        cp plugin/nova_bgm/build/nova_bgm.prx assets/misc/nova_bgm.prx
+        ls -la assets/misc/nova_bgm.prx
+
     - name: Add save patches to Package
       run: make createzip
 

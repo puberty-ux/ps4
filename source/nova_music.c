@@ -20,6 +20,7 @@
 #include <libavutil/opt.h>
 #include <libswresample/swresample.h>
 
+#include <SDL2/SDL.h>
 #include "saves.h"
 #include "nova.h"
 
@@ -40,6 +41,8 @@ static volatile double seek_by = 0;  /* seconds, request */
 static volatile double pos_s = 0, dur_s = 0;
 static volatile int quit = 0;
 static volatile int stop_req = 0;    /* stop request */
+static volatile double seek_open = 0; /* start position of the next track opened */
+static int list_dirty = 0;
 
 static pthread_t thread;
 static int thread_up = 0;
@@ -141,6 +144,14 @@ static int _play_file(const char* path)
 	err_text[0] = 0;
 	if (fmt->duration > 0)
 		dur_s = fmt->duration / (double) AV_TIME_BASE;
+
+	/* continue where the game plugin (or a saved position) left off */
+	if (seek_open > 1)
+	{
+		if (av_seek_frame(fmt, -1, (int64_t)(seek_open * AV_TIME_BASE), AVSEEK_FLAG_BACKWARD) >= 0)
+			pos_s = seek_open;
+	}
+	seek_open = 0;
 
 	AVRational tb = fmt->streams[aidx]->time_base;
 	playing = 1;
@@ -298,6 +309,7 @@ static void _open_port(void)
 
 static void _start(int start)
 {
+	list_dirty = 1;
 	paused = 0;
 	stop_req = 0;
 	skip_to = track_count ? start : -1;
@@ -423,3 +435,117 @@ const char* nv_music_folder(void) { return dir_path; }
 const char* nv_music_error(void)  { return err_text; }
 double nv_music_pos(void)         { return pos_s < 0 ? 0 : pos_s; }
 double nv_music_len(void)         { return dur_s; }
+
+
+/* ===================================================================== */
+/*  Hand-over with the "Music in games" GoldHEN plugin                    */
+/*                                                                        */
+/*  Nova writes the playlist and where it is to /data/novavault/bgm.*.   */
+/*  When you leave Nova and start a game, the plugin continues from      */
+/*  there; when you come back, Nova continues from where the game got.   */
+/* ===================================================================== */
+
+#define BGM_STATE APOLLO_PATH "bgm.state"
+#define BGM_LIST  APOLLO_PATH "bgm.list"
+
+static unsigned bgm_serial = 0;
+
+static void _bgm_write_list(void)
+{
+	FILE* f = fopen(BGM_LIST ".tmp", "w");
+	if (!f) return;
+	fprintf(f, "#%s\n", dir_path);
+	for (int i = 0; i < track_count; i++)
+		fprintf(f, "%s\n", tracks[i]);
+	fclose(f);
+	rename(BGM_LIST ".tmp", BGM_LIST);
+}
+
+static void _bgm_write_state(void)
+{
+	FILE* f = fopen(BGM_STATE ".tmp", "w");
+	if (!f) return;
+	bgm_serial++;
+	fprintf(f, "serial=%u\nowner=nova\nplaying=%d\nindex=%d\nshuffle=%d\nvolume=%d\npos=%.2f\n",
+		bgm_serial, (cur >= 0 && !paused) ? 1 : 0, cur < 0 ? 0 : cur, shuffle, nv_cfg.game_volume, pos_s < 0 ? 0 : pos_s);
+	fclose(f);
+	rename(BGM_STATE ".tmp", BGM_STATE);
+}
+
+/* the game plugin played on while Nova was in the background: follow it */
+static void _bgm_follow(void)
+{
+	char line[128], owner[8] = "";
+	unsigned serial = 0;
+	int st_playing = 0, index = 0;
+	double pos = 0;
+
+	FILE* f = fopen(BGM_STATE, "r");
+	if (!f) return;
+	while (fgets(line, sizeof(line), f))
+	{
+		char* v = strchr(line, '=');
+		if (!v) continue;
+		*v++ = 0;
+		v[strcspn(v, "\r\n")] = 0;
+		if (!strcmp(line, "serial")) serial = strtoul(v, NULL, 10);
+		else if (!strcmp(line, "owner")) snprintf(owner, sizeof(owner), "%s", v);
+		else if (!strcmp(line, "playing")) st_playing = atoi(v);
+		else if (!strcmp(line, "index")) index = atoi(v);
+		else if (!strcmp(line, "pos")) pos = atof(v);
+	}
+	fclose(f);
+
+	if (strcmp(owner, "game") || serial == bgm_serial)
+		return;
+	bgm_serial = serial;
+
+	if (!st_playing)
+	{
+		if (cur >= 0) paused = 1;
+		return;
+	}
+
+	/* same playlist (Nova wrote it): jump to the game's song and spot */
+	if (track_count && index < track_count)
+	{
+		pthread_mutex_lock(&lock);
+		seek_open = pos;
+		skip_to = index;
+		paused = 0;
+		pthread_mutex_unlock(&lock);
+	}
+}
+
+void nv_music_tick(void)
+{
+	static uint32_t last_frame = 0, last_write = 0;
+	static int last_cur = -2, last_paused = -1, last_shuffle = -1;
+	uint32_t now = SDL_GetTicks();
+
+	/* a big gap between frames: the app was in the background */
+	if (last_frame && now - last_frame > 1500 && nv_cfg.game_music)
+		_bgm_follow();
+	last_frame = now;
+
+	if (!nv_cfg.game_music)
+		return;
+
+	if (list_dirty)
+	{
+		list_dirty = 0;
+		_bgm_write_list();
+		_bgm_write_state();
+		last_write = now;
+	}
+
+	if (cur != last_cur || paused != last_paused || shuffle != last_shuffle ||
+		(cur >= 0 && !paused && now - last_write > 1000))
+	{
+		last_cur = cur;
+		last_paused = paused;
+		last_shuffle = shuffle;
+		_bgm_write_state();
+		last_write = now;
+	}
+}

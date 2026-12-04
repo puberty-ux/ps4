@@ -663,7 +663,9 @@ static void _draw_music(void)
 	nv_icon(NVI_NEXT, cx + 96, cy - 24, 48, nv_alpha(0xFFFFFFFF, a));
 	nv_icon(NVI_CLOSE, cx + 219, cy - 18, 36, nv_alpha(NV_MUTED, a));
 
-	nv_tx_wrap(x + 54, y + h - 90, w - 108, _("Keeps playing in the background. A mini player stays on Home and R3 pauses from any screen."),
+	nv_tx_wrap(x + 54, y + h - 90, w - 108, nv_cfg.game_music
+		? _("Keeps playing in games too: press the PS button and start a game. In a game, L3 + R3 pauses, hold both for the next song.")
+		: _("Keeps playing on other screens. To keep it playing in games, turn on Settings > Media > Music in games."),
 		NV_PX_TINY - 1, 0, nv_alpha(NV_FAINT, a), 27, 2);
 
 	/* queue */
